@@ -169,6 +169,26 @@ a { color: var(--ink); }
 .chip.on { color: var(--accent); border-color: var(--accent); }
 textarea.field { width: 100%; min-height: 110px; resize: vertical; line-height: 1.5; }
 .hint { font-size: 12px; color: var(--muted); margin: 0; }
+.hint a { color: var(--muted); }
+.span2 { grid-column: 1 / -1; }
+.sub > summary { cursor: pointer; font-size: 13px; color: var(--accent); padding: 4px 0; }
+.eco { padding: 8px 0; border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent); display: grid; gap: 4px; }
+.eco.past { opacity: .78; }
+.eco-head { display: flex; align-items: baseline; gap: 8px; }
+.eco-head .t { flex: 1; min-width: 0; font-weight: 500; }
+.eco-head .when { font-size: 12px; font-family: var(--font-num); white-space: nowrap; }
+.eco-head .when.soon { color: var(--warn); }
+.imp { width: 7px; height: 7px; border-radius: 50%; flex: none; align-self: center; border: 1px solid var(--muted); }
+.imp.high { background: var(--warn); border-color: var(--warn); }
+.imp.medium { background: color-mix(in srgb, var(--warn) 45%, transparent); border-color: var(--warn); }
+.eco-meta { font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 2px 10px; }
+.eco-meta b { color: var(--ink); font-weight: 400; font-family: var(--font-num); }
+.eco-act { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12px; }
+.eco-act input { width: 112px; padding: 4px 7px; font-family: var(--font-num); font-size: 12.5px; }
+.eco-act .chip { cursor: pointer; background: none; }
+.eco-sec { font-size: 12px; color: var(--muted); padding-top: 8px; }
+#ecoTop { cursor: pointer; background: none; border: 0; padding: 0; font: inherit; color: var(--muted); }
+#ecoTop b { color: var(--ink); font-weight: 500; }
 
 /* 뉴스 */
 .news-item { display: block; padding: 9px 12px; border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent); text-decoration: none; }
@@ -231,6 +251,7 @@ dialog label { display: grid; gap: 5px; font-size: 13px; }
     <span class="clock">서울 <b id="clkKr">--:--</b></span>
     <span class="clock">뉴욕 <b id="clkNy">--:--</b></span>
     <span class="usmkt" id="usMkt"></span>
+    <button class="usmkt" id="ecoTop" type="button" hidden></button>
     <button class="iconbtn" id="helpBtn" type="button" aria-label="명령어 도움말">?</button>
     <button class="iconbtn" id="setBtn" type="button">설정</button>
   </div>
@@ -290,6 +311,31 @@ dialog label { display: grid; gap: 5px; font-size: 13px; }
   <section class="panel" id="p-tools" aria-label="도구">
     <div class="ph"><h2>도구</h2></div>
     <div class="scroll">
+      <details class="tool" id="t-eco" open>
+        <summary>경제지표 일정</summary>
+        <div class="body">
+          <div id="ecoList"></div>
+          <details class="sub" id="ecoAddBox">
+            <summary>일정 추가</summary>
+            <div class="row" id="ecoPresets" style="margin:6px 0 8px"></div>
+            <form class="form2" id="ecoForm" autocomplete="off">
+              <label class="span2">지표명<input class="field" id="eTitle" required placeholder="예: 미국 CPI"></label>
+              <label>국가<select class="field" id="eCountry"><option value="US">미국</option><option value="KR">한국</option><option value="EU">유로존</option><option value="CN">중국</option><option value="JP">일본</option></select></label>
+              <label>중요도<select class="field" id="eImpact"><option value="high">높음</option><option value="medium">보통</option><option value="low">낮음</option></select></label>
+              <label class="span2">발표 시각 (이 기기 시간)<input class="field" id="eAt" type="datetime-local" required></label>
+              <label>예상치<input class="field" id="eForecast" placeholder="예: 0.3%"></label>
+              <label>이전치<input class="field" id="ePrev" placeholder="예: 0.2%"></label>
+              <button class="btn primary span2" type="submit">일정 추가</button>
+            </form>
+          </details>
+          <p class="hint" id="ecoSrc"></p>
+          <p class="hint">공식 발표 일정:
+            <a href="https://www.bls.gov/schedule/news_release/" target="_blank" rel="noopener">미국 노동통계국</a>,
+            <a href="https://www.bea.gov/news/schedule" target="_blank" rel="noopener">미국 경제분석국</a>,
+            <a href="https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm" target="_blank" rel="noopener">FOMC</a>,
+            <a href="https://www.bok.or.kr/portal/main/main.do" target="_blank" rel="noopener">한국은행</a></p>
+        </div>
+      </details>
       <details class="tool" id="t-kp" open>
         <summary>김치 프리미엄</summary>
         <div class="body">
@@ -386,6 +432,7 @@ dialog label { display: grid; gap: 5px; font-size: 13px; }
       <tr><td>ADD ETH</td><td>관심종목에 추가. 국내는 ADD 005930 삼성전자</td></tr>
       <tr><td>DEL ETH</td><td>관심종목에서 빼기</td></tr>
       <tr><td>ALERT BTC &gt;= 150000000</td><td>가격 알림 추가 (&lt;= 도 가능)</td></tr>
+      <tr><td>ECO</td><td>경제지표 일정판으로 이동</td></tr>
       <tr><td>KP · CALC · MEMO · NEWS</td><td>김프, 계산기, 메모, 뉴스로 이동</td></tr>
       <tr><td>/</td><td>어디서든 명령줄로 이동</td></tr>
     </table>
@@ -452,6 +499,8 @@ const DEFAULTS = {
   conv: "kr",
   news: "general",
   book: "book",
+  events: [],
+  ecoCountries: ["US", "KR"],
 };
 let S;
 try { S = Object.assign(structuredClone(DEFAULTS), JSON.parse(localStorage.getItem(LS) || "{}")); }
@@ -1087,6 +1136,169 @@ function bindCalc() {
   renderCalc();
 }
 
+/* ================= 경제지표 일정 ================= */
+const COUNTRY = { US: "미국", KR: "한국", EU: "유로존", CN: "중국", JP: "일본" };
+const ECO_PRESETS = [
+  ["미국 CPI", "US"], ["미국 비농업 고용", "US"], ["FOMC 금리 결정", "US"], ["미국 PCE 물가", "US"],
+  ["미국 GDP", "US"], ["미국 소매판매", "US"], ["한국 기준금리", "KR"],
+];
+const ALERT_MIN = 5;           // 발표 몇 분 전에 알릴지
+const REACT_MIN = 15;          // 발표 뒤 몇 분 동안의 BTC 반응을 볼지
+const reactTried = new Set();
+let ecoFh = { state: "off", count: 0, at: 0 };
+
+// "0.3%", "250K", "-1.2" 같은 값을 숫자와 꼬리표로 나눠요
+function parseVal(s) {
+  const m = String(s ?? "").trim().replace(/,/g, "").match(/^([+-]?\d*\.?\d+)\s*(%|[KMBT])?$/i);
+  return m ? { n: parseFloat(m[1]), suf: (m[2] || "").toUpperCase() } : null;
+}
+function surprise(e) {
+  const a = parseVal(e.actual), f = parseVal(e.forecast);
+  if (!a || !f || a.suf !== f.suf) return null;
+  const d = a.n - f.n;
+  const digits = Math.max(...[e.actual, e.forecast].map(x => (String(x).split(".")[1] || "").replace(/\D/g, "").length));
+  return { d, text: sgn(d) + d.toFixed(Math.min(digits, 3)) + (a.suf === "%" ? "%p" : a.suf) };
+}
+function untilText(ms) {
+  const a = Math.abs(ms), m = Math.floor(a / 60000), h = Math.floor(m / 60), d = Math.floor(h / 24);
+  if (ms >= 0 && ms < 60000) return "곧 발표";
+  const s = d >= 1 ? `${d}일 ${h % 24}시간` : h >= 1 ? `${h}시간 ${m % 60}분` : `${m}분`;
+  return ms >= 0 ? s + " 뒤" : s + " 전";
+}
+const evTime = e => new Date(e.at).getTime();
+const fmtWhen = t => new Date(t).toLocaleString("ko-KR", { month: "numeric", day: "numeric", weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false });
+
+function renderEco() {
+  const box = $("#ecoList"); box.textContent = "";
+  const now = Date.now();
+  const list = S.events.slice().sort((a, b) => evTime(a) - evTime(b));
+  const up = list.filter(e => evTime(e) >= now - 60 * 60000);
+  const past = list.filter(e => evTime(e) < now - 60 * 60000).reverse().slice(0, 10);
+  if (!list.length) {
+    box.append(h("p", { class: "hint", text: "아직 일정이 없어요. 아래 '일정 추가'에서 지표명, 발표 시각, 예상치를 넣으세요. 발표 5분 전에 알려 주고, 실제치를 넣으면 예상 대비 차이와 BTC 반응을 계산해요." }));
+    $("#ecoAddBox").open = true;
+  }
+  const row = e => {
+    const t = evTime(e), dt = t - now, s = surprise(e);
+    const actual = h("input", { class: "field", value: e.actual || "", placeholder: dt > 0 ? "발표 후 입력" : "실제치", "aria-label": e.title + " 실제치",
+      onchange: ev => { e.actual = ev.target.value.trim(); e.actualManual = true; save(); renderEco(); } });
+    const react = e.btc ? h("span", { class: dir(e.btc.pct) }, `BTC ${REACT_MIN}분 ${fmtPct(e.btc.pct)}`) :
+      dt < -(REACT_MIN + 1) * 60000 ? h("button", { class: "chip", type: "button", text: "BTC 반응 불러오기", onclick: () => fetchReaction(e, true) }) : null;
+    return h("div", { class: "eco" + (dt < -60 * 60000 ? " past" : "") },
+      h("div", { class: "eco-head" },
+        h("i", { class: "imp " + (e.impact || "low"), title: { high: "중요도 높음", medium: "중요도 보통", low: "중요도 낮음" }[e.impact || "low"] }),
+        h("span", { class: "t", text: e.title }),
+        h("span", { class: "when" + (dt > 0 && dt < 60 * 60000 ? " soon" : ""), text: untilText(dt) })),
+      h("div", { class: "eco-meta" },
+        h("span", { text: (COUNTRY[e.country] || e.country || "") + " " + fmtWhen(t) }),
+        h("span", {}, "예상 ", h("b", { text: e.forecast || "–" })),
+        h("span", {}, "이전 ", h("b", { text: e.previous || "–" })),
+        e.source === "finnhub" ? h("span", { text: "Finnhub" }) : null),
+      h("div", { class: "eco-act" }, actual,
+        s ? h("span", { class: dir(s.d) }, "예상 대비 " + s.text) : null,
+        react,
+        h("button", { class: "chip", type: "button", text: "삭제", "aria-label": e.title + " 일정 삭제", onclick: () => { S.events = S.events.filter(x => x !== e); save(); renderEco(); } })));
+  };
+  for (const e of up) box.append(row(e));
+  if (past.length) { box.append(h("div", { class: "eco-sec", text: "지난 일정" })); for (const e of past) box.append(row(e)); }
+  const src = $("#ecoSrc");
+  src.textContent = {
+    off: "설정에 Finnhub 키를 넣으면, 키가 경제 일정 권한(유료 플랜)을 가진 경우 미국·한국 주요 일정이 자동으로 채워져요.",
+    ok: `Finnhub에서 미국·한국 주요 일정 ${ecoFh.count}건을 받았어요. Finnhub 시각은 UTC로 보고 이 기기 시간으로 바꿨어요.`,
+    denied: "Finnhub 키는 있지만 경제 일정은 유료(Premium) 플랜에서만 받을 수 있어요. 일정을 직접 입력해서 쓰세요.",
+    error: "Finnhub 일정을 받지 못했어요. 직접 입력한 일정은 그대로 동작해요.",
+  }[ecoFh.state];
+  renderEcoTop();
+}
+function renderEcoTop() {
+  const now = Date.now();
+  const next = S.events.filter(e => evTime(e) > now).sort((a, b) => evTime(a) - evTime(b))[0];
+  const b = $("#ecoTop"); b.textContent = ""; b.hidden = !next;
+  if (next) b.append("다음 ", h("b", { text: next.title }), " " + untilText(evTime(next) - now));
+}
+function ecoTick() {
+  const now = Date.now();
+  for (const e of S.events) {
+    const t = evTime(e);
+    if (!e.alerted && t - now <= ALERT_MIN * 60000 && t - now > -60000) {
+      e.alerted = true; save();
+      const left = Math.ceil((t - now) / 60000);
+      const msg = `${e.title} ${left > 0 ? left + "분 뒤 발표" : "지금 발표"}. 예상 ${e.forecast || "–"}, 이전 ${e.previous || "–"}.`;
+      toast(msg, "alert"); beep();
+      try { if ("Notification" in window && Notification.permission === "granted") new Notification("한눈 경제지표", { body: msg }); } catch {}
+    }
+    if (!e.btc && !reactTried.has(e.id) && now > t + (REACT_MIN + 1) * 60000 && now - t < 3 * 864e5) fetchReaction(e, false);
+  }
+  // 실제치를 입력하는 중이면 목록을 다시 그리지 않아요 (입력 칸이 사라지지 않게)
+  const typing = $("#ecoList").contains(document.activeElement);
+  if (now % 30000 < 1000 && !typing) renderEco(); else renderEcoTop();
+}
+// 발표 직전 1분봉 종가와 발표 15분 뒤 종가를 비교해요 (업비트 KRW-BTC)
+async function fetchReaction(e, manual) {
+  reactTried.add(e.id);
+  const t = evTime(e);
+  if (Date.now() < t + (REACT_MIN + 1) * 60000) { if (manual) toast(`발표 ${REACT_MIN + 1}분 뒤부터 불러올 수 있어요.`); return; }
+  const start = Math.floor(t / 60000) * 60000;
+  const to = new Date(start + (REACT_MIN + 1) * 60000).toISOString().slice(0, 19) + "Z";
+  try {
+    if (manual) toast("BTC 반응을 불러오는 중이에요. 업비트 요청 한도 때문에 몇 초 걸릴 수 있어요.");
+    const raw = await upbit(`/candles/minutes/1?market=KRW-BTC&to=${encodeURIComponent(to)}&count=${REACT_MIN + 3}`);
+    const byMin = new Map(raw.map(c => [Date.parse(c.candle_date_time_utc + "Z"), c]));
+    const pre = byMin.get(start - 60000), post = byMin.get(start + (REACT_MIN - 1) * 60000);
+    if (!pre || !post) { if (manual) toast("그 시각의 BTC 1분봉이 비어 있어 반응을 계산하지 못했어요."); return; }
+    e.btc = { pre: pre.trade_price, post: post.trade_price, pct: post.trade_price / pre.trade_price - 1 };
+    save(); renderEco();
+  } catch (err) {
+    if (manual) toast(err.status === 429 ? "업비트 요청 한도에 걸렸어요. 1분 뒤 다시 눌러 보세요." : "BTC 반응을 불러오지 못했어요.");
+  }
+}
+async function syncFinnhubEco() {
+  if (!KEY) { ecoFh = { state: "off", count: 0, at: 0 }; renderEco(); return; }
+  const f = d => d.toISOString().slice(0, 10);
+  try {
+    const r = await fh(`/calendar/economic?from=${f(new Date(Date.now() - 3 * 864e5))}&to=${f(new Date(Date.now() + 10 * 864e5))}`);
+    const arr = (r && r.economicCalendar) || [];
+    const val = (v, u) => (v == null || v === "" ? "" : String(v) + (u === "%" ? "%" : ""));
+    let n = 0;
+    for (const x of arr) {
+      if (!S.ecoCountries.includes(x.country) || !["high", "medium"].includes(String(x.impact).toLowerCase()) || !x.time) continue;
+      const at = new Date(x.time.replace(" ", "T") + "Z");
+      if (isNaN(at)) continue;
+      n++;
+      const id = "fh:" + x.event + "|" + x.time;
+      let e = S.events.find(y => y.id === id);
+      if (!e) { e = { id, source: "finnhub", title: x.event, country: x.country, impact: String(x.impact).toLowerCase(), at: at.toISOString() }; S.events.push(e); }
+      e.forecast = val(x.estimate, x.unit); e.previous = val(x.prev, x.unit);
+      if (x.actual != null && !e.actualManual) e.actual = val(x.actual, x.unit);
+    }
+    ecoFh = { state: "ok", count: n, at: Date.now() };
+  } catch (err) {
+    ecoFh = { state: err.status === 401 || err.status === 403 ? "denied" : "error", count: 0, at: Date.now() };
+  }
+  save(); renderEco();
+}
+function bindEco() {
+  const box = $("#ecoPresets");
+  for (const [title, c] of ECO_PRESETS) box.append(h("button", { class: "chip", type: "button", text: title,
+    onclick: () => { $("#eTitle").value = title; $("#eCountry").value = c; $("#eImpact").value = "high"; $("#eAt").focus(); } }));
+  $("#ecoForm").addEventListener("submit", ev => {
+    ev.preventDefault();
+    const at = new Date($("#eAt").value);
+    if (isNaN(at)) { toast("발표 시각을 넣으세요."); return; }
+    S.events.push({ id: "m:" + Date.now() + Math.random().toString(36).slice(2, 6), source: "manual",
+      title: $("#eTitle").value.trim(), country: $("#eCountry").value, impact: $("#eImpact").value,
+      at: at.toISOString(), forecast: $("#eForecast").value.trim(), previous: $("#ePrev").value.trim(), actual: "" });
+    // 30일 지난 일정은 정리해요
+    S.events = S.events.filter(e => Date.now() - evTime(e) < 30 * 864e5);
+    save(); renderEco();
+    for (const id of ["eTitle", "eForecast", "ePrev", "eAt"]) $("#" + id).value = "";
+    toast("일정을 추가했어요. 발표 5분 전에 알려 드려요.");
+    try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); actx.resume(); } catch {}
+  });
+  $("#ecoTop").onclick = () => setView("tools", "t-eco");
+  renderEco();
+}
+
 /* ================= 메모 ================= */
 const memoKey = () => S.sel.type + ":" + S.sel.code;
 function loadMemo() {
@@ -1163,7 +1375,7 @@ function removeItem(r) {
 }
 
 /* ================= 명령줄 ================= */
-const VIEWS = { KP: ["tools", "t-kp"], CALC: ["tools", "t-calc"], MEMO: ["tools", "t-memo"], ALERT: ["tools", "t-alert"], NEWS: ["news"], BOOK: ["book"], WATCH: ["watch"], CHART: ["chart"] };
+const VIEWS = { ECO: ["tools", "t-eco"], KP: ["tools", "t-kp"], CALC: ["tools", "t-calc"], MEMO: ["tools", "t-memo"], ALERT: ["tools", "t-alert"], NEWS: ["news"], BOOK: ["book"], WATCH: ["watch"], CHART: ["chart"] };
 function runCmd(raw) {
   const q = raw.trim(); if (!q) return;
   const U = q.toUpperCase(), parts = q.split(/\s+/), head = parts[0].toUpperCase();
@@ -1254,7 +1466,7 @@ $("#setSave").onclick = () => {
   KEY = newKey; try { KEY ? localStorage.setItem(LS_KEY, KEY) : localStorage.removeItem(LS_KEY); } catch {}
   S.conv = $("#setConv").value; save(); applyConv();
   $("#setDlg").close();
-  if (keyChanged) { fhAuthWarned = false; fhConnect(); pollUS(); loadNews(); renderAlt(); if (S.sel.type === "us") showLine(); }
+  if (keyChanged) { fhAuthWarned = false; fhConnect(); pollUS(); loadNews(); syncFinnhubEco(); renderAlt(); if (S.sel.type === "us") showLine(); }
   queue.wl = true; toast("설정을 저장했어요.");
 };
 function applyConv() { document.documentElement.dataset.conv = S.conv; recolor(); queue.wl = true; queue.quote = true; queue.book = true; queue.kp = true; }
@@ -1295,7 +1507,8 @@ function measure() {
 }
 async function init() {
   applyConv(); measure(); addEventListener("resize", measure);
-  makeChart(); bindCalc(); renderAlerts(); renderNoti(); renderKP(); clock(); setInterval(clock, 1000);
+  makeChart(); bindCalc(); bindEco(); renderAlerts(); renderNoti(); renderKP(); clock();
+  setInterval(() => { clock(); ecoTick(); }, 1000);
   requestAnimationFrame(frame);
   setConn("", "연결 중");
   // 처음 열 때 업비트 REST는 캔들 1번만. 현재가는 실시간 연결의 첫 메시지로 받아요.
@@ -1310,6 +1523,7 @@ async function init() {
   if (KEY) { pollUS(); fhConnect(); }
   setInterval(pollUS, 30000);
   loadNews(); setInterval(() => { if (KEY) loadNews(); }, 5 * 60000);
+  syncFinnhubEco(); setInterval(() => { if (KEY && ecoFh.state !== "denied") syncFinnhubEco(); }, 30 * 60000);
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") { if (!ws && !wsTimer) wsOpen(); if (KEY && (!fhWs || fhWs.readyState > 1)) fhConnect(); }
   });
