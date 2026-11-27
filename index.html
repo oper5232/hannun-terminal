@@ -130,6 +130,7 @@ a { color: var(--ink); }
 .legend i { display: inline-block; width: 12px; height: 2px; vertical-align: middle; margin-right: 5px; }
 #chartBox { position: relative; flex: 1; min-height: 220px; }
 #chart { position: absolute; inset: 0; }
+.chart-msg { position: absolute; left: 12px; top: 10px; right: 80px; z-index: 3; background: var(--raise); border: 1px solid var(--line); border-radius: var(--r); padding: 8px 10px; font-size: 12.5px; color: var(--ink); }
 .alt { position: absolute; inset: 0; overflow: auto; padding: 16px 14px; background: var(--bg); }
 .note-inline { font-size: 12px; color: var(--muted); padding: 4px 14px 8px; }
 
@@ -270,6 +271,7 @@ dialog label { display: grid; gap: 5px; font-size: 13px; }
     </div>
     <div id="chartBox">
       <div id="chart"></div>
+      <div class="chart-msg" id="chartMsg" role="status" hidden></div>
       <div class="alt" id="alt" hidden></div>
     </div>
   </section>
@@ -473,7 +475,54 @@ async function getJSON(url) {
   if (!r.ok) { const e = new Error("HTTP " + r.status); e.status = r.status; throw e; }
   return r.json();
 }
-const upbit = p => getJSON("https://api.upbit.com/v1" + p);
+/* 업비트는 브라우저(Origin 헤더) 요청을 따로 묶어 아주 낮은 한도를 적용해요.
+   응답 헤더 기준 group=origin, min=6 이라 모든 REST 요청을 한 줄로 세우고 10.5초 간격을 둬요. */
+const GAP = 10500;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+let gateNext = 0, gateChain = Promise.resolve();
+function upbit(p, opts = {}) {
+  const run = async () => {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      if (opts.stale && opts.stale()) throw Object.assign(new Error("stale"), { stale: true });
+      const wait = gateNext - Date.now();
+      if (wait > 0) { opts.onWait && opts.onWait(wait); await sleep(wait); }
+      if (opts.stale && opts.stale()) throw Object.assign(new Error("stale"), { stale: true });
+      gateNext = Date.now() + GAP;
+      try { return await getJSON("https://api.upbit.com/v1" + p); }
+      catch (e) { if (e.status !== 429) throw e; gateNext = Date.now() + GAP * (attempt + 2); }
+    }
+    throw Object.assign(new Error("rate"), { status: 429 });
+  };
+  const pr = gateChain.then(run, run);
+  gateChain = pr.catch(() => {});
+  return pr;
+}
+
+/* 코인 목록: 기기에 3일 보관, 없으면 기본 코인 이름으로 먼저 시작 */
+const MK_LS = "hannun.markets";
+const FALLBACK = {
+  "KRW-BTC": { ko: "비트코인", en: "Bitcoin" }, "KRW-ETH": { ko: "이더리움", en: "Ethereum" },
+  "KRW-XRP": { ko: "엑스알피(리플)", en: "XRP" }, "KRW-SOL": { ko: "솔라나", en: "Solana" },
+  "KRW-DOGE": { ko: "도지코인", en: "Dogecoin" }, "KRW-USDT": { ko: "테더", en: "Tether" },
+};
+function loadMarketCache() {
+  try {
+    const c = JSON.parse(localStorage.getItem(MK_LS) || "null");
+    if (c && c.list && Object.keys(c.list).length) { Object.assign(markets, c.list); return Date.now() - c.at < 3 * 864e5; }
+  } catch {}
+  return false;
+}
+async function refreshMarkets() {
+  try {
+    const all = await upbit("/market/all?isDetails=false");
+    const list = {};
+    for (const m of all) if (m.market.startsWith("KRW-")) list[m.market] = { ko: m.korean_name, en: m.english_name };
+    if (!Object.keys(list).length) return;
+    Object.assign(markets, list);
+    try { localStorage.setItem(MK_LS, JSON.stringify({ at: Date.now(), list })); } catch {}
+    queue.wl = true; renderQuote(); renderAlerts();
+  } catch {}
+}
 
 function applyTicker(d) {
   const code = d.code || d.market;
@@ -489,29 +538,40 @@ function applyTicker(d) {
   checkAlerts(code, d.trade_price);
 }
 
-let ws, wsTimer, wsBackoff = 1000, wsSubKey = "";
+/* 실시간 연결은 하나만 유지해요. 종목이 바뀌면 끊지 않고 구독 메시지만 다시 보내요.
+   접속(핸드셰이크)도 업비트 한도에 들어가므로 재접속은 10초부터 최대 60초 간격으로만 해요. */
+let ws = null, wsTimer = null, wsBackoff = GAP, wsSubKey = "", wsCountdown = null;
 function wsCodes() {
   const s = new Set([...S.coins, "KRW-USDT"]);
   if (S.sel.type === "crypto") s.add(S.sel.code);
-  for (const a of S.alerts) if (a.on && markets[a.code]) s.add(a.code);
-  return [...s].filter(c => markets[c] || !Object.keys(markets).length);
+  for (const a of S.alerts) if (a.on && a.type === "crypto") s.add(a.code);
+  return [...s].filter(c => markets[c]);
 }
-function wsConnect(force) {
+function wsSubscription() {
   const codes = wsCodes();
-  const key = codes.join(",") + "|" + (S.sel.type === "crypto" ? S.sel.code : "");
-  if (!force && ws && ws.readyState <= 1 && key === wsSubKey) return;
-  wsSubKey = key;
-  const old = ws; ws = null; try { old && old.close(); } catch {}
+  const msg = [{ ticket: "hannun-" + Date.now() }, { type: "ticker", codes }];
+  if (S.sel.type === "crypto") msg.push({ type: "orderbook", codes: [S.sel.code] }, { type: "trade", codes: [S.sel.code] });
+  msg.push({ format: "DEFAULT" });
+  return { key: codes.join(",") + "|" + (S.sel.type === "crypto" ? S.sel.code : ""), msg };
+}
+function wsSync() {
+  if (ws && ws.readyState === 1) {
+    const { key, msg } = wsSubscription();
+    if (key !== wsSubKey) { wsSubKey = key; ws.send(JSON.stringify(msg)); }
+  } else if (!ws && !wsTimer) wsOpen();
+}
+function wsOpen() {
+  clearTimeout(wsTimer); wsTimer = null; clearInterval(wsCountdown);
+  setConn("", "연결 중");
   const sock = new WebSocket("wss://api.upbit.com/websocket/v1");
   sock.binaryType = "arraybuffer"; ws = sock;
   sock.onopen = () => {
-    wsBackoff = 1000; setConn("live", "실시간");
-    const msg = [{ ticket: "hannun-" + Date.now() }, { type: "ticker", codes }];
-    if (S.sel.type === "crypto") msg.push({ type: "orderbook", codes: [S.sel.code] }, { type: "trade", codes: [S.sel.code] });
-    msg.push({ format: "DEFAULT" });
+    setConn("live", "실시간");
+    const { key, msg } = wsSubscription(); wsSubKey = key;
     sock.send(JSON.stringify(msg));
   };
   sock.onmessage = e => {
+    wsBackoff = GAP;
     let d; try { d = JSON.parse(typeof e.data === "string" ? e.data : dec.decode(e.data)); } catch { return; }
     if (d.type === "ticker") applyTicker(d);
     else if (d.type === "orderbook" && d.code === S.sel.code) { book = d; queue.book = true; }
@@ -519,10 +579,12 @@ function wsConnect(force) {
   };
   sock.onclose = () => {
     if (ws !== sock) return;
-    setConn("retry", "재연결 중");
-    clearTimeout(wsTimer);
-    wsTimer = setTimeout(() => wsConnect(true), wsBackoff);
-    wsBackoff = Math.min(wsBackoff * 2, 30000);
+    ws = null; wsSubKey = "";
+    const until = Date.now() + wsBackoff;
+    const tickLabel = () => setConn("retry", `재연결 ${Math.max(0, Math.ceil((until - Date.now()) / 1000))}초 뒤`);
+    tickLabel(); clearInterval(wsCountdown); wsCountdown = setInterval(tickLabel, 1000);
+    wsTimer = setTimeout(wsOpen, wsBackoff);
+    wsBackoff = Math.min(wsBackoff * 2, 60000);
   };
 }
 function setConn(cls, label) {
@@ -668,8 +730,19 @@ async function loadCandles() {
   ma60 = chart.addLineSeries({ color: css("--ma2"), lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
   chart.applyOptions({ timeScale: { timeVisible: S.iv !== "1d" } });
   try {
-    const raw = await upbit(`/candles/${iv.u}?market=${encodeURIComponent(code)}&count=200`);
+    const ckey = code + "|" + S.iv, hit = candleCache.get(ckey);
+    let raw;
+    if (hit && Date.now() - hit.at < 60000) raw = hit.raw.slice();
+    else {
+      chartMsg("차트를 불러오는 중이에요.");
+      raw = await upbit(`/candles/${iv.u}?market=${encodeURIComponent(code)}&count=200`, {
+        stale: () => seq !== loadSeq,
+        onWait: ms => { if (seq === loadSeq) chartMsg(`업비트 요청 한도 때문에 약 ${Math.ceil(ms / 1000)}초 뒤에 차트를 불러와요.`); },
+      });
+      candleCache.set(ckey, { at: Date.now(), raw: raw.slice() });
+    }
     if (seq !== loadSeq) return;
+    chartMsg("");
     raw.reverse();
     candles = raw.map(c => {
       const utc = Math.floor(Date.parse(c.candle_date_time_utc + "Z") / 1000);
@@ -682,10 +755,14 @@ async function loadCandles() {
     setPriceFmt(p);
     paintCandles(true);
   } catch (e) {
-    if (seq !== loadSeq) return;
-    toast("차트 데이터를 받지 못했어요. 잠시 뒤 다시 열어 보세요.");
+    if (e.stale || seq !== loadSeq) return;
+    chartMsg(e.status === 429
+      ? "업비트 요청 한도에 걸려 차트를 받지 못했어요. 1분쯤 뒤 봉 간격 버튼을 다시 눌러 보세요."
+      : "차트 데이터를 받지 못했어요. 인터넷 연결을 확인하고 봉 간격 버튼을 다시 눌러 보세요.");
   }
 }
+const candleCache = new Map();
+function chartMsg(t) { const m = $("#chartMsg"); m.textContent = t; m.hidden = !t; }
 function showLine() {
   if (!chart) return;
   clearSeries(); chartMode = "line"; candles = []; volumes = [];
@@ -714,9 +791,9 @@ function select(sel, opts = {}) {
   book = null; tape = [];
   $("#alSym").value = sel.type === "crypto" ? sel.code.replace("KRW-", "") : sel.code;
   renderQuote(); renderIvTabs(); renderAlt(); renderBook(); loadMemo();
-  if (sel.type === "crypto") { loadCandles(); wsConnect(); }
-  else if (sel.type === "us") { showLine(); if (KEY) { pollUS(); if (fhWs && fhWs.readyState === 1) fhWs.send(JSON.stringify({ type: "subscribe", symbol: sel.code })); } wsConnect(); }
-  else { if (chart) { clearSeries(); chartMode = "none"; } wsConnect(); }
+  if (sel.type === "crypto") { loadCandles(); wsSync(); }
+  else if (sel.type === "us") { showLine(); if (KEY) { pollUS(); if (fhWs && fhWs.readyState === 1) fhWs.send(JSON.stringify({ type: "subscribe", symbol: sel.code })); } wsSync(); }
+  else { if (chart) { clearSeries(); chartMode = "none"; } wsSync(); }
   queue.wl = true;
   if (S.news === "company") loadNews();
   if (opts.view !== false) setView("chart");
@@ -945,7 +1022,7 @@ function addAlert(q, op, price) {
   if (!r || r.type === "kr") { toast("알림은 코인과 미국 주식만 걸 수 있어요. 종목을 확인하세요."); return false; }
   if (!isFinite(price) || price <= 0) { toast("알림 가격을 숫자로 넣으세요."); return false; }
   S.alerts.push({ id: Date.now() + Math.random(), type: r.type, code: r.code, op, price, on: true });
-  save(); renderAlerts(); wsConnect(); if (r.type === "us") pollUS();
+  save(); renderAlerts(); wsSync(); if (r.type === "us") pollUS();
   const label = r.type === "crypto" ? markets[r.code]?.ko || r.code : r.code;
   toast(`${label} ${r.type === "us" ? "$" + fmtUSD(price) : fmtKRW(price) + "원"} ${op === ">=" ? "이상" : "이하"} 알림을 추가했어요.`);
   try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); actx.resume(); } catch {}
@@ -959,7 +1036,7 @@ function renderAlerts() {
     box.append(h("div", { class: "alert-item" },
       h("span", { class: "grow" }, name + " ", h("span", { class: "num", text: (a.type === "us" ? "$" + fmtUSD(a.price) : fmtKRW(a.price)) }), a.op === ">=" ? " 이상" : " 이하"),
       h("button", { class: "chip" + (a.on ? " on" : ""), type: "button", text: a.on ? "대기 중" : (a.firedAt ? "울림" : "꺼짐"), "aria-label": "알림 켜고 끄기",
-        onclick: () => { a.on = !a.on; save(); renderAlerts(); wsConnect(); } }),
+        onclick: () => { a.on = !a.on; save(); renderAlerts(); wsSync(); } }),
       h("button", { class: "chip", type: "button", text: "삭제", onclick: () => { S.alerts = S.alerts.filter(x => x !== a); save(); renderAlerts(); } })));
   }
 }
@@ -1071,14 +1148,14 @@ function addItem(r, name) {
   if (r.type === "crypto") { if (!markets[r.code]) { toast("업비트 원화 마켓에 없는 코인이에요."); return; } if (!S.coins.includes(r.code)) S.coins.push(r.code); }
   else if (r.type === "us") { if (!S.us.includes(r.code)) { S.us.push(r.code); if (fhWs && fhWs.readyState === 1) fhWs.send(JSON.stringify({ type: "subscribe", symbol: r.code })); } }
   else { if (!/^\d{6}$/.test(r.code)) { toast("국내 종목코드는 숫자 6자리예요."); return; } if (!S.kr.find(k => k.code === r.code)) S.kr.push({ code: r.code, name: name || r.code, price: "", avg: "", qty: "" }); }
-  S.tab = r.type; save(); queue.wl = true; wsConnect(); if (r.type === "us") pollUS();
+  S.tab = r.type; save(); queue.wl = true; wsSync(); if (r.type === "us") pollUS();
   toast(`${displayName(r)}을(를) 관심종목에 추가했어요.`);
 }
 function removeItem(r) {
   if (r.type === "crypto") S.coins = S.coins.filter(c => c !== r.code);
   else if (r.type === "us") S.us = S.us.filter(c => c !== r.code);
   else S.kr = S.kr.filter(k => k.code !== r.code);
-  save(); queue.wl = true; queue.kp = true; wsConnect();
+  save(); queue.wl = true; queue.kp = true; wsSync();
 }
 
 /* ================= 명령줄 ================= */
@@ -1217,23 +1294,20 @@ async function init() {
   makeChart(); bindCalc(); renderAlerts(); renderNoti(); renderKP(); clock(); setInterval(clock, 1000);
   requestAnimationFrame(frame);
   setConn("", "연결 중");
-  try {
-    const all = await upbit("/market/all?isDetails=false");
-    for (const m of all) if (m.market.startsWith("KRW-")) markets[m.market] = { ko: m.korean_name, en: m.english_name };
-  } catch { toast("업비트에 연결하지 못했어요. 인터넷 연결을 확인하고 새로고침하세요."); setConn("retry", "오프라인"); }
-  S.coins = S.coins.filter(c => !Object.keys(markets).length || markets[c]);
-  try {
-    const codes = [...new Set([...S.coins, "KRW-USDT", S.sel.type === "crypto" ? S.sel.code : null].filter(c => c && markets[c]))];
-    if (codes.length) for (const d of await upbit("/ticker?markets=" + codes.join(","))) applyTicker(d);
-  } catch {}
-  if (S.sel.type === "crypto" && !markets[S.sel.code] && Object.keys(markets).length) S.sel = { type: "crypto", code: "KRW-BTC" };
+  // 처음 열 때 업비트 REST는 캔들 1번만. 현재가는 실시간 연결의 첫 메시지로 받아요.
+  const fresh = loadMarketCache();
+  for (const [c, v] of Object.entries(FALLBACK)) if (!markets[c]) markets[c] = v;
+  const mine = [...S.coins, ...S.alerts.filter(a => a.type === "crypto").map(a => a.code)];
+  if (S.sel.type === "crypto") mine.push(S.sel.code);
+  for (const c of mine) if (/^KRW-[A-Z0-9]+$/.test(c) && !markets[c]) markets[c] = { ko: c.slice(4), en: c.slice(4) };
   select(S.sel, { view: false });
+  if (!fresh) refreshMarkets();
   loadBinance(); setInterval(loadBinance, 15000);
   if (KEY) { pollUS(); fhConnect(); }
   setInterval(pollUS, 30000);
   loadNews(); setInterval(() => { if (KEY) loadNews(); }, 5 * 60000);
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") { if (!ws || ws.readyState > 1) wsConnect(true); if (KEY && (!fhWs || fhWs.readyState > 1)) fhConnect(); }
+    if (document.visibilityState === "visible") { if (!ws && !wsTimer) wsOpen(); if (KEY && (!fhWs || fhWs.readyState > 1)) fhConnect(); }
   });
 }
 init();
