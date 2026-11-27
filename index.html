@@ -1,0 +1,1242 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#151c2b">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="한눈">
+<title>한눈 터미널</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap">
+<script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
+<style>
+/* Layout: 명령줄이 맨 위를 가로지르고, 데스크탑은 관심종목 | 차트+호가 | 도구+뉴스 3열, 모바일은 한 화면씩 + 하단 탭 */
+:root {
+  --bg: #151c2b;        /* 밤의 시세판: 잉크빛 남색 */
+  --panel: #1b2436;
+  --raise: #222d44;
+  --line: #2c3954;
+  --ink: #dde4f2;
+  --muted: #8c98b3;
+  --accent: #b4a7ff;    /* 명령줄 커서와 선택 상태에만 쓰는 라일락 */
+  --ma1: #b4a7ff;
+  --ma2: #e0bf7a;
+  --up: #f2545b;        /* 한국식: 상승 빨강 */
+  --down: #4f8ef7;      /* 한국식: 하락 파랑 */
+  --warn: #e0bf7a;
+  --font-ui: "IBM Plex Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
+  --font-num: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Consolas, monospace;
+  --r: 6px;
+  color-scheme: dark;
+}
+:root[data-conv="global"] { --up: #2ebd85; --down: #f2545b; }
+
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink);
+  font: 14px/1.45 var(--font-ui);
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.num { font-family: var(--font-num); font-variant-numeric: tabular-nums; }
+.up { color: var(--up); } .down { color: var(--down); } .flat { color: var(--muted); }
+.muted { color: var(--muted); }
+a { color: var(--ink); }
+
+/* ---------- 상단: 명령줄 ---------- */
+.top {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 14px;
+  padding-top: calc(env(safe-area-inset-top, 0px) + 10px); padding-bottom: 10px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  border-bottom: 1px solid var(--line); background: var(--bg);
+}
+.brand { font-weight: 600; letter-spacing: .02em; display: flex; align-items: baseline; gap: 6px; white-space: nowrap; }
+.brand b { font-size: 18px; }
+.brand span { color: var(--muted); font-size: 12px; font-weight: 400; }
+.cmd { position: relative; display: flex; align-items: center; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); }
+.cmd:focus-within { border-color: var(--accent); }
+.cmd .prompt { font-family: var(--font-num); color: var(--accent); padding: 0 4px 0 12px; font-size: 18px; }
+.cmd input { flex: 1; min-width: 0; background: transparent; border: 0; outline: none; padding: 9px 10px 9px 4px; font-family: var(--font-num); font-size: 15px; }
+.cmd kbd { font-family: var(--font-num); font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 1px 6px; margin-right: 8px; }
+.suggest { position: absolute; left: 0; right: 0; top: calc(100% + 4px); background: var(--raise); border: 1px solid var(--line); border-radius: var(--r); z-index: 30; max-height: 280px; overflow: auto; }
+.suggest button { display: flex; justify-content: space-between; gap: 12px; width: 100%; text-align: left; background: none; border: 0; padding: 8px 12px; }
+.suggest button[aria-selected="true"], .suggest button:hover { background: var(--line); }
+.status { display: flex; align-items: center; gap: 14px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.status .clock b { color: var(--ink); font-weight: 500; }
+.dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; background: var(--muted); margin-right: 6px; vertical-align: 1px; }
+.dot.live { background: #2ebd85; } .dot.retry { background: var(--warn); }
+.iconbtn { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 6px 10px; font-size: 13px; }
+.iconbtn:hover { border-color: var(--muted); }
+
+/* ---------- 본문 그리드 ---------- */
+.grid {
+  height: calc(100% - var(--top-h, 62px));
+  display: grid; gap: 1px; background: var(--line);
+  grid-template-columns: minmax(250px, 290px) minmax(0, 1fr) minmax(290px, 340px);
+  grid-template-rows: minmax(0, 1fr) minmax(0, 36%);
+  grid-template-areas: "watch chart tools" "watch book news";
+  padding-left: env(safe-area-inset-left, 0px); padding-right: env(safe-area-inset-right, 0px);
+}
+.panel { background: var(--bg); min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+#p-watch { grid-area: watch; } #p-chart { grid-area: chart; } #p-book { grid-area: book; } #p-tools { grid-area: tools; } #p-news { grid-area: news; }
+.ph { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); min-height: 40px; }
+.ph h2 { font-size: 13px; font-weight: 600; margin: 0; color: var(--muted); }
+.tabs { display: flex; gap: 2px; }
+.tabs button { background: none; border: 0; border-radius: 4px; padding: 4px 9px; font-size: 13px; color: var(--muted); }
+.tabs button[aria-pressed="true"] { color: var(--ink); background: var(--raise); }
+.scroll { overflow: auto; min-height: 0; flex: 1; }
+.empty { padding: 18px 14px; color: var(--muted); font-size: 13px; }
+.empty b { color: var(--ink); font-weight: 500; }
+
+/* 관심종목 */
+.wl-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; padding: 8px 12px; border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent); cursor: pointer; position: relative; }
+.wl-row:hover { background: var(--panel); }
+.wl-row[aria-current="true"] { background: var(--raise); box-shadow: inset 2px 0 0 var(--accent); }
+.wl-name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wl-code { font-size: 11px; color: var(--muted); font-family: var(--font-num); }
+.wl-price { text-align: right; font-family: var(--font-num); font-variant-numeric: tabular-nums; }
+.wl-chg { text-align: right; font-size: 12px; font-family: var(--font-num); }
+.wl-del { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); opacity: 0; background: var(--raise); border: 1px solid var(--line); border-radius: 4px; font-size: 11px; padding: 2px 6px; color: var(--muted); }
+.wl-row:hover .wl-del, .wl-del:focus-visible { opacity: 1; }
+.flash-up { animation: fu .7s; } .flash-down { animation: fd .7s; }
+@keyframes fu { from { background: color-mix(in srgb, var(--up) 22%, transparent); } }
+@keyframes fd { from { background: color-mix(in srgb, var(--down) 22%, transparent); } }
+.addbar { display: flex; gap: 6px; padding: 8px 12px; border-top: 1px solid var(--line); }
+.addbar input { flex: 1; min-width: 0; }
+.field { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 7px 9px; outline: none; }
+.field:focus { border-color: var(--accent); }
+.btn { background: var(--raise); border: 1px solid var(--line); border-radius: var(--r); padding: 7px 12px; white-space: nowrap; }
+.btn:hover { border-color: var(--muted); }
+.btn.primary { background: var(--accent); color: #1b1838; border-color: var(--accent); font-weight: 600; }
+
+/* 차트 */
+.quote { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; padding: 10px 14px 6px; }
+.quote .qname { font-size: 16px; font-weight: 600; }
+.quote .qcode { font-family: var(--font-num); font-size: 12px; color: var(--muted); }
+.quote .qprice { font-family: var(--font-num); font-size: 26px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.quote .qchg { font-family: var(--font-num); font-size: 14px; }
+.stats { display: flex; flex-wrap: wrap; gap: 4px 18px; padding: 0 14px 8px; font-size: 12px; color: var(--muted); }
+.stats b { color: var(--ink); font-weight: 400; font-family: var(--font-num); margin-left: 4px; }
+.chart-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 0 10px 6px; }
+.chart-tools .sep { width: 1px; height: 18px; background: var(--line); }
+.legend { font-size: 12px; color: var(--muted); display: flex; gap: 12px; margin-left: auto; padding-right: 4px; }
+.legend i { display: inline-block; width: 12px; height: 2px; vertical-align: middle; margin-right: 5px; }
+#chartBox { position: relative; flex: 1; min-height: 220px; }
+#chart { position: absolute; inset: 0; }
+.alt { position: absolute; inset: 0; overflow: auto; padding: 16px 14px; background: var(--bg); }
+.note-inline { font-size: 12px; color: var(--muted); padding: 4px 14px 8px; }
+
+/* 호가·체결 */
+.book { display: grid; grid-template-columns: 1fr; font-family: var(--font-num); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.brow { display: grid; grid-template-columns: 1fr 1fr 1fr; padding: 1px 12px; position: relative; }
+.brow .bar { position: absolute; top: 1px; bottom: 1px; opacity: .16; }
+.brow.ask .bar { right: 50%; background: var(--down); } .brow.bid .bar { left: 50%; background: var(--up); }
+.brow > span { position: relative; }
+.brow .l { text-align: left; } .brow .c { text-align: center; } .brow .r { text-align: right; }
+.spread { padding: 4px 12px; border-block: 1px solid var(--line); display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); font-family: var(--font-ui); }
+.ratio { height: 6px; display: flex; margin: 8px 12px; border-radius: 3px; overflow: hidden; gap: 2px; }
+.ratio i { display: block; height: 100%; }
+.tape .trow { display: grid; grid-template-columns: 70px 1fr 1fr; padding: 2px 12px; font-family: var(--font-num); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.tape .trow span:nth-child(2), .tape .trow span:nth-child(3) { text-align: right; }
+
+/* 도구 */
+.tool { border-bottom: 1px solid var(--line); }
+.tool > summary { list-style: none; display: flex; justify-content: space-between; align-items: center; padding: 10px 12px; cursor: pointer; font-weight: 500; }
+.tool > summary::-webkit-details-marker { display: none; }
+.tool > summary::after { content: "+"; color: var(--muted); font-family: var(--font-num); }
+.tool[open] > summary::after { content: "−"; }
+.tool .body { padding: 0 12px 12px; display: grid; gap: 8px; }
+.kv { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.kv th { text-align: left; font-weight: 400; color: var(--muted); padding: 4px 0; }
+.kv td { text-align: right; font-family: var(--font-num); font-variant-numeric: tabular-nums; padding: 4px 0; }
+.kv th + td, .kv td + td { padding-left: 8px; }
+.form2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 8px; }
+.form2 label { display: grid; gap: 3px; font-size: 12px; color: var(--muted); }
+.form2 .field { width: 100%; font-family: var(--font-num); }
+.result { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 8px 10px; }
+.row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.alert-item { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent); font-size: 13px; }
+.alert-item .grow { flex: 1; min-width: 0; }
+.chip { font-size: 11px; border: 1px solid var(--line); border-radius: 10px; padding: 1px 7px; color: var(--muted); }
+.chip.on { color: var(--accent); border-color: var(--accent); }
+textarea.field { width: 100%; min-height: 110px; resize: vertical; line-height: 1.5; }
+.hint { font-size: 12px; color: var(--muted); margin: 0; }
+
+/* 뉴스 */
+.news-item { display: block; padding: 9px 12px; border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent); text-decoration: none; }
+.news-item:hover { background: var(--panel); }
+.news-item .t { font-size: 13.5px; line-height: 1.4; }
+.news-item .m { font-size: 11.5px; color: var(--muted); margin-top: 3px; }
+
+/* 모바일 하단 탭 */
+.mnav { display: none; }
+@media (max-width: 900px) {
+  .top { grid-template-columns: minmax(0, 1fr) auto; }
+  .brand { display: none; }
+  .status .clock, .status .usmkt { display: none; }
+  .grid {
+    grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr);
+    grid-template-areas: "main";
+    height: calc(100% - var(--top-h, 58px) - var(--nav-h, 56px));
+  }
+  #p-watch, #p-chart, #p-book, #p-tools, #p-news { grid-area: main; display: none; }
+  .grid[data-view="watch"] #p-watch, .grid[data-view="chart"] #p-chart, .grid[data-view="book"] #p-book,
+  .grid[data-view="tools"] #p-tools, .grid[data-view="news"] #p-news { display: flex; }
+  .mnav {
+    display: grid; grid-template-columns: repeat(5, 1fr); position: fixed; left: 0; right: 0; bottom: 0;
+    background: var(--panel); border-top: 1px solid var(--line);
+    padding-bottom: env(safe-area-inset-bottom, 0px); padding-left: env(safe-area-inset-left, 0px); padding-right: env(safe-area-inset-right, 0px);
+  }
+  .mnav button { background: none; border: 0; padding: 10px 0 12px; font-size: 12.5px; color: var(--muted); }
+  .mnav button[aria-current="true"] { color: var(--ink); box-shadow: inset 0 2px 0 var(--accent); }
+  .wl-del { opacity: .8; }
+  .legend { margin-left: 0; }
+}
+
+/* 대화상자·토스트 */
+dialog { background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; padding: 0; width: min(520px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); }
+dialog::backdrop { background: rgba(8, 11, 20, .6); }
+dialog .dh { display: flex; justify-content: space-between; align-items: center; padding: 14px 16px; border-bottom: 1px solid var(--line); }
+dialog .dh h3 { margin: 0; font-size: 15px; }
+dialog .db { padding: 14px 16px; display: grid; gap: 14px; overflow: auto; }
+dialog label { display: grid; gap: 5px; font-size: 13px; }
+.help-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.help-table td { padding: 5px 0; vertical-align: top; border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent); }
+.help-table td:first-child { font-family: var(--font-num); color: var(--accent); white-space: nowrap; padding-right: 14px; }
+#toasts { position: fixed; right: max(16px, env(safe-area-inset-right, 0px)); bottom: calc(env(safe-area-inset-bottom, 0px) + 72px); display: grid; gap: 8px; z-index: 50; max-width: min(360px, calc(100vw - 32px)); }
+.toast { background: var(--raise); border: 1px solid var(--line); border-radius: var(--r); padding: 10px 12px; font-size: 13px; box-shadow: 0 6px 24px rgba(0,0,0,.35); }
+.toast.alert { border-color: var(--warn); }
+@media (prefers-reduced-motion: reduce) { .flash-up, .flash-down { animation: none; } }
+</style>
+</head>
+<body>
+<header class="top" id="top">
+  <div class="brand"><b>한눈</b><span>트레이딩 터미널</span></div>
+  <form class="cmd" id="cmdForm" autocomplete="off">
+    <span class="prompt" aria-hidden="true">›</span>
+    <input id="cmd" name="cmd" placeholder="종목이나 명령 입력  예: 비트코인, AAPL, 005930, 4h, ?" aria-label="명령줄" spellcheck="false" enterkeyhint="go">
+    <kbd>/</kbd>
+    <div class="suggest" id="suggest" hidden role="listbox"></div>
+  </form>
+  <div class="status">
+    <span id="conn"><span class="dot"></span>연결 중</span>
+    <span class="clock">서울 <b id="clkKr">--:--</b></span>
+    <span class="clock">뉴욕 <b id="clkNy">--:--</b></span>
+    <span class="usmkt" id="usMkt"></span>
+    <button class="iconbtn" id="helpBtn" type="button" aria-label="명령어 도움말">?</button>
+    <button class="iconbtn" id="setBtn" type="button">설정</button>
+  </div>
+</header>
+
+<main class="grid" id="grid" data-view="chart">
+  <section class="panel" id="p-watch" aria-label="관심종목">
+    <div class="ph">
+      <div class="tabs" id="wlTabs">
+        <button type="button" data-t="crypto" aria-pressed="true">코인</button>
+        <button type="button" data-t="us" aria-pressed="false">미국</button>
+        <button type="button" data-t="kr" aria-pressed="false">국내</button>
+      </div>
+    </div>
+    <div class="scroll" id="wlList"></div>
+    <form class="addbar" id="addForm" autocomplete="off">
+      <input class="field" id="addInput" placeholder="종목 추가" aria-label="관심종목에 추가할 종목">
+      <button class="btn" type="submit">추가</button>
+    </form>
+  </section>
+
+  <section class="panel" id="p-chart" aria-label="차트">
+    <div class="quote">
+      <span class="qname" id="qName">–</span>
+      <span class="qcode" id="qCode"></span>
+      <span class="qprice" id="qPrice">–</span>
+      <span class="qchg" id="qChg"></span>
+    </div>
+    <div class="stats" id="qStats"></div>
+    <div class="chart-tools" id="chartTools">
+      <div class="tabs" id="ivTabs"></div>
+      <span class="sep"></span>
+      <div class="tabs" id="maTabs">
+        <button type="button" data-ma="20" aria-pressed="true">MA20</button>
+        <button type="button" data-ma="60" aria-pressed="true">MA60</button>
+      </div>
+      <div class="legend" id="legend"></div>
+    </div>
+    <div id="chartBox">
+      <div id="chart"></div>
+      <div class="alt" id="alt" hidden></div>
+    </div>
+  </section>
+
+  <section class="panel" id="p-book" aria-label="호가와 체결">
+    <div class="ph">
+      <div class="tabs" id="bookTabs">
+        <button type="button" data-b="book" aria-pressed="true">호가</button>
+        <button type="button" data-b="tape" aria-pressed="false">체결</button>
+      </div>
+      <span class="muted" style="font-size:12px;margin-left:auto" id="bookSym"></span>
+    </div>
+    <div class="scroll" id="bookBody"></div>
+  </section>
+
+  <section class="panel" id="p-tools" aria-label="도구">
+    <div class="ph"><h2>도구</h2></div>
+    <div class="scroll">
+      <details class="tool" id="t-kp" open>
+        <summary>김치 프리미엄</summary>
+        <div class="body">
+          <table class="kv" id="kpTable"></table>
+          <p class="hint" id="kpNote">바이낸스 USDT 가격을 업비트 테더(KRW-USDT) 가격으로 원화 환산해 비교해요. 실제 달러 환율 기준과는 차이가 있어요.</p>
+        </div>
+      </details>
+      <details class="tool" id="t-alert" open>
+        <summary>가격 알림</summary>
+        <div class="body">
+          <form class="row" id="alertForm" autocomplete="off">
+            <input class="field num" id="alSym" style="width:110px" placeholder="종목" aria-label="알림 종목">
+            <select class="field" id="alOp" aria-label="조건"><option value=">=">이상</option><option value="<=">이하</option></select>
+            <input class="field num" id="alPrice" style="flex:1;min-width:90px" inputmode="decimal" placeholder="가격" aria-label="알림 가격">
+            <button class="btn" type="submit">추가</button>
+          </form>
+          <div id="alertList"></div>
+          <div class="row"><button class="btn" type="button" id="notiBtn">기기 알림 켜기</button><span class="hint" id="notiState"></span></div>
+          <p class="hint">알림은 이 페이지가 열려 있을 때만 울려요.</p>
+        </div>
+      </details>
+      <details class="tool" id="t-calc">
+        <summary>포지션 계산기</summary>
+        <div class="body">
+          <div class="form2">
+            <label>계좌 금액<input class="field" id="cAcct" inputmode="decimal"></label>
+            <label>1회 손실 한도 (%)<input class="field" id="cRisk" inputmode="decimal"></label>
+            <label>진입가<input class="field" id="cEntry" inputmode="decimal"></label>
+            <label>손절가<input class="field" id="cStop" inputmode="decimal"></label>
+            <label>목표가 (선택)<input class="field" id="cTarget" inputmode="decimal"></label>
+            <label>&nbsp;<button class="btn" type="button" id="cFill">현재가 넣기</button></label>
+          </div>
+          <div class="result" id="cOut"></div>
+        </div>
+      </details>
+      <details class="tool" id="t-memo">
+        <summary>종목 메모</summary>
+        <div class="body">
+          <textarea class="field" id="memo" placeholder="매매 근거, 손절 기준, 복기를 적어 두세요. 종목마다 따로 저장돼요."></textarea>
+          <p class="hint" id="memoState"></p>
+        </div>
+      </details>
+    </div>
+  </section>
+
+  <section class="panel" id="p-news" aria-label="뉴스">
+    <div class="ph">
+      <div class="tabs" id="newsTabs">
+        <button type="button" data-n="general" aria-pressed="true">시장</button>
+        <button type="button" data-n="crypto" aria-pressed="false">코인</button>
+        <button type="button" data-n="company" aria-pressed="false">선택 종목</button>
+      </div>
+    </div>
+    <div class="scroll" id="newsList"></div>
+  </section>
+</main>
+
+<nav class="mnav" id="mnav" aria-label="화면 전환">
+  <button type="button" data-v="watch">관심</button>
+  <button type="button" data-v="chart" aria-current="true">차트</button>
+  <button type="button" data-v="book">호가</button>
+  <button type="button" data-v="tools">도구</button>
+  <button type="button" data-v="news">뉴스</button>
+</nav>
+
+<dialog id="setDlg">
+  <div class="dh"><h3>설정</h3><button class="iconbtn" type="button" data-close>닫기</button></div>
+  <div class="db">
+    <label>Finnhub API 키 (미국 주식 시세·뉴스)
+      <input class="field" id="setKey" type="password" autocomplete="off" placeholder="finnhub.io에서 무료로 발급">
+    </label>
+    <p class="hint">키는 이 기기의 브라우저에만 저장돼요. 다른 사람에게 이 파일을 넘길 때도 키는 함께 가지 않아요.</p>
+    <label>상승·하락 색
+      <select class="field" id="setConv"><option value="kr">한국식 (상승 빨강, 하락 파랑)</option><option value="global">해외식 (상승 초록, 하락 빨강)</option></select>
+    </label>
+    <div class="row">
+      <button class="btn" type="button" id="exportBtn">데이터 내보내기</button>
+      <label class="btn" style="display:inline-block">데이터 가져오기<input type="file" id="importFile" accept="application/json" hidden></label>
+    </div>
+    <p class="hint">관심종목, 알림, 메모, 계산기 값은 기기마다 따로 저장돼요. 데스크탑과 모바일을 맞추려면 내보낸 파일을 다른 기기에서 가져오세요. API 키는 내보내지 않아요.</p>
+    <div class="row"><button class="btn primary" type="button" id="setSave">저장</button></div>
+  </div>
+</dialog>
+
+<dialog id="helpDlg">
+  <div class="dh"><h3>명령어</h3><button class="iconbtn" type="button" data-close>닫기</button></div>
+  <div class="db">
+    <table class="help-table">
+      <tr><td>BTC · 비트코인</td><td>코인 차트 열기 (업비트 원화 마켓)</td></tr>
+      <tr><td>AAPL</td><td>미국 주식 열기 (Finnhub 키 필요)</td></tr>
+      <tr><td>US:SOL</td><td>코인 이름과 겹치는 미국 종목을 강제로 열기</td></tr>
+      <tr><td>005930</td><td>국내 주식 카드 열기 (가격은 직접 입력)</td></tr>
+      <tr><td>1m 5m 15m 1h 4h 1d</td><td>차트 봉 간격 바꾸기</td></tr>
+      <tr><td>ADD ETH</td><td>관심종목에 추가. 국내는 ADD 005930 삼성전자</td></tr>
+      <tr><td>DEL ETH</td><td>관심종목에서 빼기</td></tr>
+      <tr><td>ALERT BTC &gt;= 150000000</td><td>가격 알림 추가 (&lt;= 도 가능)</td></tr>
+      <tr><td>KP · CALC · MEMO · NEWS</td><td>김프, 계산기, 메모, 뉴스로 이동</td></tr>
+      <tr><td>/</td><td>어디서든 명령줄로 이동</td></tr>
+    </table>
+  </div>
+</dialog>
+
+<div id="toasts" aria-live="polite"></div>
+
+<script>
+"use strict";
+/* ================= 공통 ================= */
+const $ = (s, r = document) => r.querySelector(s);
+function h(tag, attrs = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v === false || v == null) continue;
+    if (k === "class") e.className = v;
+    else if (k === "text") e.textContent = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else e.setAttribute(k, v === true ? "" : v);
+  }
+  for (const k of kids.flat()) if (k != null) e.append(k instanceof Node ? k : document.createTextNode(String(k)));
+  return e;
+}
+const OFF = -new Date().getTimezoneOffset() * 60; // 차트 시간축을 기기 현지 시각으로
+const dec = new TextDecoder();
+const dir = v => (v > 0 ? "up" : v < 0 ? "down" : "flat");
+const sgn = v => (v > 0 ? "+" : "");
+function fmtKRW(p) {
+  if (p == null || !isFinite(p)) return "–";
+  const a = Math.abs(p);
+  const d = a >= 1000 ? 0 : a >= 100 ? 1 : a >= 1 ? 2 : a >= 0.01 ? 4 : 6;
+  return p.toLocaleString("ko-KR", { minimumFractionDigits: 0, maximumFractionDigits: d });
+}
+const fmtUSD = p => (p == null || !isFinite(p) ? "–" : p.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: p < 1 ? 4 : 2 }));
+const fmtPct = r => (r == null || !isFinite(r) ? "–" : sgn(r) + (r * 100).toFixed(2) + "%");
+function fmtBig(v) {
+  if (v == null || !isFinite(v)) return "–";
+  if (v >= 1e12) return (v / 1e12).toFixed(2) + "조";
+  if (v >= 1e8) return Math.round(v / 1e8).toLocaleString("ko-KR") + "억";
+  if (v >= 1e4) return Math.round(v / 1e4).toLocaleString("ko-KR") + "만";
+  return Math.round(v).toLocaleString("ko-KR");
+}
+const num = s => { const v = parseFloat(String(s ?? "").replace(/[,\s원$]/g, "")); return isFinite(v) ? v : NaN; };
+function toast(msg, kind) {
+  const t = h("div", { class: "toast" + (kind ? " " + kind : ""), role: kind === "alert" ? "alert" : "status", text: msg });
+  $("#toasts").append(t);
+  setTimeout(() => t.remove(), kind === "alert" ? 12000 : 4500);
+}
+
+/* ================= 저장 ================= */
+const LS = "hannun.v1", LS_KEY = "hannun.key";
+const DEFAULTS = {
+  tab: "crypto",
+  sel: { type: "crypto", code: "KRW-BTC" },
+  iv: "15m",
+  ma: { 20: true, 60: true },
+  coins: ["KRW-BTC", "KRW-ETH", "KRW-XRP", "KRW-SOL", "KRW-DOGE"],
+  us: ["AAPL", "NVDA", "TSLA", "MSFT", "SPY"],
+  kr: [{ code: "005930", name: "삼성전자", price: "", avg: "", qty: "" }, { code: "000660", name: "SK하이닉스", price: "", avg: "", qty: "" }],
+  alerts: [],
+  notes: {},
+  calc: { acct: "10000000", risk: "1", entry: "", stop: "", target: "" },
+  conv: "kr",
+  news: "general",
+  book: "book",
+};
+let S;
+try { S = Object.assign(structuredClone(DEFAULTS), JSON.parse(localStorage.getItem(LS) || "{}")); }
+catch { S = structuredClone(DEFAULTS); }
+let KEY = "";
+try { KEY = localStorage.getItem(LS_KEY) || ""; } catch {}
+let saveT;
+function save() { clearTimeout(saveT); saveT = setTimeout(() => { try { localStorage.setItem(LS, JSON.stringify(S)); } catch {} }, 250); }
+
+/* ================= 시세 상태 ================= */
+const markets = {};        // "KRW-BTC" -> {ko, en}
+const tick = {};           // 코인 시세
+const usq = {};            // 미국 시세 {c, d, dp, h, l, o, pc, t}
+const usLine = {};         // 미국 종목 세션 라인 [{time, value}]
+let book = null, tape = [], candles = [], volumes = [];
+let binance = null, binanceErr = "";
+
+/* ================= 업비트 ================= */
+async function getJSON(url) {
+  const r = await fetch(url, { headers: { accept: "application/json" } });
+  if (!r.ok) { const e = new Error("HTTP " + r.status); e.status = r.status; throw e; }
+  return r.json();
+}
+const upbit = p => getJSON("https://api.upbit.com/v1" + p);
+
+function applyTicker(d) {
+  const code = d.code || d.market;
+  const prev = tick[code]?.price;
+  tick[code] = {
+    price: d.trade_price, rate: d.signed_change_rate, chg: d.signed_change_price,
+    vol: d.acc_trade_price_24h, high: d.high_price, low: d.low_price, open: d.opening_price, prev: d.prev_closing_price,
+  };
+  queue.wl = true;
+  if (prev != null && prev !== d.trade_price) flashes[code] = d.trade_price > prev ? "up" : "down";
+  if (S.sel.type === "crypto" && S.sel.code === code) queue.quote = true;
+  if (code === "KRW-USDT" || S.coins.includes(code)) queue.kp = true;
+  checkAlerts(code, d.trade_price);
+}
+
+let ws, wsTimer, wsBackoff = 1000, wsSubKey = "";
+function wsCodes() {
+  const s = new Set([...S.coins, "KRW-USDT"]);
+  if (S.sel.type === "crypto") s.add(S.sel.code);
+  for (const a of S.alerts) if (a.on && markets[a.code]) s.add(a.code);
+  return [...s].filter(c => markets[c] || !Object.keys(markets).length);
+}
+function wsConnect(force) {
+  const codes = wsCodes();
+  const key = codes.join(",") + "|" + (S.sel.type === "crypto" ? S.sel.code : "");
+  if (!force && ws && ws.readyState <= 1 && key === wsSubKey) return;
+  wsSubKey = key;
+  const old = ws; ws = null; try { old && old.close(); } catch {}
+  const sock = new WebSocket("wss://api.upbit.com/websocket/v1");
+  sock.binaryType = "arraybuffer"; ws = sock;
+  sock.onopen = () => {
+    wsBackoff = 1000; setConn("live", "실시간");
+    const msg = [{ ticket: "hannun-" + Date.now() }, { type: "ticker", codes }];
+    if (S.sel.type === "crypto") msg.push({ type: "orderbook", codes: [S.sel.code] }, { type: "trade", codes: [S.sel.code] });
+    msg.push({ format: "DEFAULT" });
+    sock.send(JSON.stringify(msg));
+  };
+  sock.onmessage = e => {
+    let d; try { d = JSON.parse(typeof e.data === "string" ? e.data : dec.decode(e.data)); } catch { return; }
+    if (d.type === "ticker") applyTicker(d);
+    else if (d.type === "orderbook" && d.code === S.sel.code) { book = d; queue.book = true; }
+    else if (d.type === "trade" && d.code === S.sel.code) onTrade(d);
+  };
+  sock.onclose = () => {
+    if (ws !== sock) return;
+    setConn("retry", "재연결 중");
+    clearTimeout(wsTimer);
+    wsTimer = setTimeout(() => wsConnect(true), wsBackoff);
+    wsBackoff = Math.min(wsBackoff * 2, 30000);
+  };
+}
+function setConn(cls, label) {
+  const c = $("#conn"); c.textContent = "";
+  c.append(h("span", { class: "dot " + cls }), label);
+}
+
+function onTrade(d) {
+  tape.unshift({ t: d.trade_timestamp, p: d.trade_price, v: d.trade_volume, side: d.ask_bid });
+  if (tape.length > 80) tape.length = 80;
+  if (S.book === "tape") queue.book = true;
+  // 마지막 봉 갱신
+  if (!candles.length || chartMode !== "candle") return;
+  const I = IV[S.iv].s, utc = Math.floor(d.trade_timestamp / 1000);
+  const t = S.iv === "1d" ? Math.floor(utc / 86400) * 86400 : Math.floor(utc / I) * I + OFF;
+  const last = candles[candles.length - 1];
+  if (t < last.time) return;
+  if (t === last.time) {
+    last.high = Math.max(last.high, d.trade_price); last.low = Math.min(last.low, d.trade_price); last.close = d.trade_price;
+    volumes[volumes.length - 1].value += d.trade_volume;
+  } else {
+    candles.push({ time: t, open: d.trade_price, high: d.trade_price, low: d.trade_price, close: d.trade_price });
+    volumes.push({ time: t, value: d.trade_volume });
+  }
+  queue.candle = true;
+}
+
+/* ================= 바이낸스 (김프) ================= */
+async function loadBinance() {
+  try {
+    const arr = await getJSON("https://api.binance.com/api/v3/ticker/price");
+    binance = {}; for (const x of arr) binance[x.symbol] = parseFloat(x.price);
+    binanceErr = "";
+  } catch (e) { binanceErr = "바이낸스 시세를 받지 못했어요. 네트워크나 접속 지역 제한을 확인하세요."; }
+  queue.kp = true;
+}
+
+/* ================= Finnhub (미국) ================= */
+const fh = p => getJSON("https://finnhub.io/api/v1" + p + (p.includes("?") ? "&" : "?") + "token=" + encodeURIComponent(KEY));
+let fhWs, fhTimer, fhBackoff = 2000, fhAuthWarned = false;
+async function pollUS() {
+  if (!KEY) return;
+  const syms = new Set(S.us);
+  if (S.sel.type === "us") syms.add(S.sel.code);
+  for (const a of S.alerts) if (a.on && a.type === "us") syms.add(a.code);
+  for (const s of syms) {
+    try {
+      const q = await fh("/quote?symbol=" + encodeURIComponent(s));
+      if (q && q.c) { usq[s] = q; pushLine(s, q.c, q.t ? q.t : Date.now() / 1000); checkAlerts(s, q.c); }
+      queue.wl = true; if (S.sel.code === s) queue.quote = true;
+    } catch (e) {
+      if (e.status === 401 || e.status === 403) { if (!fhAuthWarned) { toast("Finnhub 키가 맞지 않아요. 설정에서 키를 확인하세요."); fhAuthWarned = true; } return; }
+      if (e.status === 429) return; // 무료 한도 초과: 다음 주기에 다시
+    }
+  }
+}
+function pushLine(s, p, tsec) {
+  const arr = usLine[s] || (usLine[s] = []);
+  const t = Math.floor(tsec) + OFF;
+  const last = arr[arr.length - 1];
+  if (last && t < last.time) return;
+  if (last && t === last.time) last.value = p; else arr.push({ time: t, value: p });
+  if (arr.length > 3000) arr.shift();
+  if (S.sel.type === "us" && S.sel.code === s && chartMode === "line") queue.line = true;
+}
+function fhConnect() {
+  if (!KEY) return;
+  const old = fhWs; fhWs = null; try { old && old.close(); } catch {}
+  const sock = new WebSocket("wss://ws.finnhub.io?token=" + encodeURIComponent(KEY)); fhWs = sock;
+  sock.onopen = () => { fhBackoff = 2000; for (const s of S.us) sock.send(JSON.stringify({ type: "subscribe", symbol: s })); if (S.sel.type === "us" && !S.us.includes(S.sel.code)) sock.send(JSON.stringify({ type: "subscribe", symbol: S.sel.code })); };
+  sock.onmessage = e => {
+    let d; try { d = JSON.parse(e.data); } catch { return; }
+    if (d.type !== "trade" || !Array.isArray(d.data)) return;
+    for (const x of d.data) {
+      const q = usq[x.s] || (usq[x.s] = {});
+      q.c = x.p; if (q.pc) { q.d = x.p - q.pc; q.dp = (x.p / q.pc - 1) * 100; }
+      pushLine(x.s, x.p, x.t / 1000); checkAlerts(x.s, x.p);
+      queue.wl = true; if (S.sel.code === x.s) queue.quote = true;
+    }
+  };
+  sock.onclose = () => { if (fhWs !== sock) return; clearTimeout(fhTimer); fhTimer = setTimeout(fhConnect, fhBackoff); fhBackoff = Math.min(fhBackoff * 2, 60000); };
+}
+
+/* ================= 차트 ================= */
+const IV = {
+  "1m": { u: "minutes/1", s: 60 }, "3m": { u: "minutes/3", s: 180 }, "5m": { u: "minutes/5", s: 300 },
+  "15m": { u: "minutes/15", s: 900 }, "30m": { u: "minutes/30", s: 1800 }, "1h": { u: "minutes/60", s: 3600 },
+  "4h": { u: "minutes/240", s: 14400 }, "1d": { u: "days", s: 86400 },
+};
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+let chart, cSeries, vSeries, lSeries, ma20, ma60, chartMode = "none", loadSeq = 0;
+function makeChart() {
+  if (!window.LightweightCharts) { $("#chart").append(h("div", { class: "empty", text: "차트 라이브러리를 불러오지 못했어요. 인터넷 연결을 확인하고 새로고침하세요." })); return; }
+  chart = LightweightCharts.createChart($("#chart"), {
+    autoSize: true,
+    layout: { background: { type: "solid", color: css("--bg") }, textColor: css("--muted"), fontFamily: "IBM Plex Mono, monospace", fontSize: 11 },
+    grid: { vertLines: { color: css("--line") + "66" }, horzLines: { color: css("--line") + "66" } },
+    rightPriceScale: { borderColor: css("--line") },
+    timeScale: { borderColor: css("--line"), timeVisible: true, secondsVisible: false },
+    crosshair: { mode: 0 },
+    localization: { locale: "ko-KR" },
+  });
+}
+function clearSeries() {
+  for (const s of [cSeries, vSeries, lSeries, ma20, ma60]) if (s) try { chart.removeSeries(s); } catch {}
+  cSeries = vSeries = lSeries = ma20 = ma60 = null;
+}
+function precisionFor(p) { const a = Math.abs(p); return a >= 1000 ? 0 : a >= 100 ? 1 : a >= 1 ? 2 : a >= 0.01 ? 4 : 6; }
+function sma(data, n) {
+  const out = []; let sum = 0;
+  for (let i = 0; i < data.length; i++) { sum += data[i].close; if (i >= n) sum -= data[i - n].close; if (i >= n - 1) out.push({ time: data[i].time, value: sum / n }); }
+  return out;
+}
+function paintCandles(fit) {
+  if (!cSeries) return;
+  const up = css("--up"), down = css("--down");
+  cSeries.setData(candles);
+  vSeries.setData(volumes.map((v, i) => ({ time: v.time, value: v.value, color: (candles[i].close >= candles[i].open ? up : down) + "55" })));
+  ma20.setData(S.ma[20] ? sma(candles, 20) : []);
+  ma60.setData(S.ma[60] ? sma(candles, 60) : []);
+  if (fit) { chart.timeScale().fitContent(); setTimeout(() => chart && chart.timeScale().fitContent(), 80); }
+}
+function setPriceFmt(digits) {
+  chart.applyOptions({ localization: { locale: "ko-KR", priceFormatter: p => p.toLocaleString("ko-KR", { minimumFractionDigits: digits, maximumFractionDigits: digits }) } });
+}
+function updateLastCandle() {
+  if (!cSeries || !candles.length) return;
+  const i = candles.length - 1, c = candles[i];
+  cSeries.update(c);
+  vSeries.update({ time: c.time, value: volumes[i].value, color: (c.close >= c.open ? css("--up") : css("--down")) + "55" });
+  if (S.ma[20] && candles.length >= 20) { const m = sma(candles.slice(-20), 20); ma20.update(m[m.length - 1]); }
+  if (S.ma[60] && candles.length >= 60) { const m = sma(candles.slice(-60), 60); ma60.update(m[m.length - 1]); }
+}
+async function loadCandles() {
+  if (!chart) return;
+  const seq = ++loadSeq, code = S.sel.code, iv = IV[S.iv];
+  clearSeries(); chartMode = "candle";
+  const up = css("--up"), down = css("--down");
+  cSeries = chart.addCandlestickSeries({ upColor: up, downColor: down, wickUpColor: up, wickDownColor: down, borderVisible: false });
+  vSeries = chart.addHistogramSeries({ priceFormat: { type: "volume" }, priceScaleId: "", lastValueVisible: false, priceLineVisible: false });
+  vSeries.priceScale().applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
+  ma20 = chart.addLineSeries({ color: css("--ma1"), lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
+  ma60 = chart.addLineSeries({ color: css("--ma2"), lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
+  chart.applyOptions({ timeScale: { timeVisible: S.iv !== "1d" } });
+  try {
+    const raw = await upbit(`/candles/${iv.u}?market=${encodeURIComponent(code)}&count=200`);
+    if (seq !== loadSeq) return;
+    raw.reverse();
+    candles = raw.map(c => {
+      const utc = Math.floor(Date.parse(c.candle_date_time_utc + "Z") / 1000);
+      return { time: S.iv === "1d" ? utc : utc + OFF, open: c.opening_price, high: c.high_price, low: c.low_price, close: c.trade_price };
+    });
+    volumes = raw.map((c, i) => ({ time: candles[i].time, value: c.candle_acc_trade_volume }));
+    const p = precisionFor(candles[candles.length - 1]?.close || 1);
+    const pf = { type: "price", precision: p, minMove: Math.pow(10, -p) };
+    cSeries.applyOptions({ priceFormat: pf }); ma20.applyOptions({ priceFormat: pf }); ma60.applyOptions({ priceFormat: pf });
+    setPriceFmt(p);
+    paintCandles(true);
+  } catch (e) {
+    if (seq !== loadSeq) return;
+    toast("차트 데이터를 받지 못했어요. 잠시 뒤 다시 열어 보세요.");
+  }
+}
+function showLine() {
+  if (!chart) return;
+  clearSeries(); chartMode = "line"; candles = []; volumes = [];
+  lSeries = chart.addLineSeries({ color: css("--accent"), lineWidth: 2, priceLineVisible: true });
+  chart.applyOptions({ timeScale: { timeVisible: true, secondsVisible: true } });
+  setPriceFmt(2);
+  lSeries.setData(usLine[S.sel.code] || []);
+  chart.timeScale().fitContent();
+}
+function recolor() {
+  if (chartMode === "candle" && cSeries) {
+    const up = css("--up"), down = css("--down");
+    cSeries.applyOptions({ upColor: up, downColor: down, wickUpColor: up, wickDownColor: down });
+    paintCandles(false);
+  }
+}
+
+/* ================= 선택 ================= */
+function displayName(sel) {
+  if (sel.type === "crypto") return markets[sel.code]?.ko || sel.code;
+  if (sel.type === "kr") return S.kr.find(k => k.code === sel.code)?.name || sel.code;
+  return sel.code;
+}
+function select(sel, opts = {}) {
+  S.sel = sel; save();
+  book = null; tape = [];
+  $("#alSym").value = sel.type === "crypto" ? sel.code.replace("KRW-", "") : sel.code;
+  renderQuote(); renderIvTabs(); renderAlt(); renderBook(); loadMemo();
+  if (sel.type === "crypto") { loadCandles(); wsConnect(); }
+  else if (sel.type === "us") { showLine(); if (KEY) { pollUS(); if (fhWs && fhWs.readyState === 1) fhWs.send(JSON.stringify({ type: "subscribe", symbol: sel.code })); } wsConnect(); }
+  else { if (chart) { clearSeries(); chartMode = "none"; } wsConnect(); }
+  queue.wl = true;
+  if (S.news === "company") loadNews();
+  if (opts.view !== false) setView("chart");
+}
+
+/* ================= 렌더 ================= */
+const queue = {}; const flashes = {};
+function frame() {
+  if (queue.wl) { queue.wl = false; renderWatch(); }
+  if (queue.quote) { queue.quote = false; renderQuote(); }
+  if (queue.book) { queue.book = false; renderBook(); }
+  if (queue.kp) { queue.kp = false; renderKP(); }
+  if (queue.candle) { queue.candle = false; updateLastCandle(); }
+  if (queue.line) { queue.line = false; if (lSeries) { const a = usLine[S.sel.code]; if (a && a.length) lSeries.update(a[a.length - 1]); } }
+  requestAnimationFrame(frame);
+}
+
+let wlSig = "", pre = null; const wlRows = new Map();
+function renderWatch() {
+  const list = { append: n => { pre = n; } }; pre = null;
+  for (const b of $("#wlTabs").children) b.setAttribute("aria-pressed", String(b.dataset.t === S.tab));
+  let rows = [];
+  if (S.tab === "crypto") {
+    rows = S.coins.map(code => {
+      const t = tick[code] || {};
+      return { sel: { type: "crypto", code }, name: markets[code]?.ko || code, code: code.replace("KRW-", ""), price: fmtKRW(t.price), chg: fmtPct(t.rate), d: dir(t.rate), flash: flashes[code] };
+    });
+  } else if (S.tab === "us") {
+    if (!KEY) list.append(h("div", { class: "empty" }, h("b", { text: "미국 주식 시세를 보려면 Finnhub 무료 API 키가 필요해요." }), h("br"), "finnhub.io에서 가입 후 받은 키를 설정에 넣으세요. 키가 없으면 목록만 보여요."));
+    rows = S.us.map(s => {
+      const q = usq[s] || {};
+      return { sel: { type: "us", code: s }, name: s, code: "", price: fmtUSD(q.c), chg: q.dp == null ? "–" : sgn(q.dp) + q.dp.toFixed(2) + "%", d: dir(q.dp), flash: flashes[s] };
+    });
+  } else {
+    list.append(h("div", { class: "empty", text: "국내 주식은 실시간 시세를 받지 않아요. 종목을 눌러 현재가와 평단가를 직접 적으면 손익을 계산해 줘요." }));
+    rows = S.kr.map(k => {
+      const p = num(k.price), a = num(k.avg);
+      const r = isFinite(p) && isFinite(a) && a ? p / a - 1 : null;
+      return { sel: { type: "kr", code: k.code }, name: k.name, code: k.code, price: isFinite(p) ? fmtKRW(p) : "–", chg: r == null ? "평단 대비 –" : fmtPct(r), d: dir(r) };
+    });
+  }
+  const sig = S.tab + "|" + !!KEY + "|" + rows.map(r => r.sel.code + ":" + r.name).join(",");
+  if (sig !== wlSig) {
+    const box = $("#wlList");
+    wlSig = sig; box.textContent = ""; wlRows.clear();
+    if (pre) box.append(pre);
+    for (const r of rows) {
+      const parts = { name: h("div", { class: "wl-name" }), price: h("div", { class: "wl-price num" }), code: h("div", { class: "wl-code" }), chg: h("div", { class: "wl-chg" }) };
+      const row = h("div", { class: "wl-row", role: "button", tabindex: "0",
+        onclick: () => select(r.sel), onkeydown: e => { if (e.key === "Enter") select(r.sel); } },
+        parts.name, parts.price, parts.code, parts.chg,
+        h("button", { class: "wl-del", type: "button", "aria-label": r.name + " 관심종목에서 빼기", text: "빼기", onclick: e => { e.stopPropagation(); removeItem(r.sel); } }));
+      parts.row = row; wlRows.set(r.sel.code, parts); box.append(row);
+    }
+  }
+  for (const r of rows) {
+    const p = wlRows.get(r.sel.code); if (!p) continue;
+    p.name.textContent = r.name; p.code.textContent = r.code;
+    p.price.textContent = r.price; p.price.className = "wl-price num " + r.d;
+    p.chg.textContent = r.chg; p.chg.className = "wl-chg " + r.d;
+    p.row.setAttribute("aria-current", String(S.sel.type === r.sel.type && S.sel.code === r.sel.code));
+    if (r.flash) { p.row.classList.remove("flash-up", "flash-down"); void p.row.offsetWidth; p.row.classList.add("flash-" + r.flash); }
+  }
+  for (const k in flashes) delete flashes[k];
+}
+
+function stat(label, val, cls) { return h("span", {}, label, h("b", { class: cls || "", text: val })); }
+function renderQuote() {
+  const s = S.sel;
+  $("#qName").textContent = displayName(s);
+  $("#qCode").textContent = s.type === "crypto" ? s.code + " · 업비트" : s.type === "us" ? "미국 · Finnhub" : s.code + " · 국내 (수동)";
+  const st = $("#qStats"); st.textContent = "";
+  if (s.type === "crypto") {
+    const t = tick[s.code] || {};
+    $("#qPrice").textContent = fmtKRW(t.price); $("#qPrice").className = "qprice " + dir(t.rate);
+    $("#qChg").textContent = t.price == null ? "" : `${sgn(t.chg)}${fmtKRW(t.chg)}  ${fmtPct(t.rate)}`; $("#qChg").className = "qchg " + dir(t.rate);
+    st.append(stat("고가", fmtKRW(t.high)), stat("저가", fmtKRW(t.low)), stat("전일 종가", fmtKRW(t.prev)), stat("24시간 거래대금", fmtBig(t.vol)));
+  } else if (s.type === "us") {
+    const q = usq[s.code] || {};
+    $("#qPrice").textContent = q.c ? "$" + fmtUSD(q.c) : "–"; $("#qPrice").className = "qprice " + dir(q.dp);
+    $("#qChg").textContent = q.dp == null ? "" : `${sgn(q.d)}${fmtUSD(q.d)}  ${sgn(q.dp)}${q.dp.toFixed(2)}%`; $("#qChg").className = "qchg " + dir(q.dp);
+    st.append(stat("시가", fmtUSD(q.o)), stat("고가", fmtUSD(q.h)), stat("저가", fmtUSD(q.l)), stat("전일 종가", fmtUSD(q.pc)));
+  } else {
+    const k = S.kr.find(x => x.code === s.code) || {};
+    const p = num(k.price), a = num(k.avg), r = isFinite(p) && isFinite(a) && a ? p / a - 1 : null;
+    $("#qPrice").textContent = isFinite(p) ? fmtKRW(p) : "–"; $("#qPrice").className = "qprice " + dir(r);
+    $("#qChg").textContent = r == null ? "" : "평단 대비 " + fmtPct(r); $("#qChg").className = "qchg " + dir(r);
+  }
+}
+
+function renderIvTabs() {
+  const box = $("#ivTabs"); box.textContent = "";
+  const isC = S.sel.type === "crypto";
+  $("#maTabs").hidden = !isC;
+  for (const b of $("#maTabs").children) b.setAttribute("aria-pressed", String(!!S.ma[b.dataset.ma]));
+  if (isC) for (const k of Object.keys(IV)) box.append(h("button", { type: "button", "aria-pressed": String(k === S.iv), text: k, onclick: () => setIv(k) }));
+  else if (S.sel.type === "us") box.append(h("span", { class: "muted", style: "font-size:12px;padding:4px", text: "페이지를 연 뒤 받은 체결로 그리는 실시간 선 차트" }));
+  const lg = $("#legend"); lg.textContent = "";
+  if (isC) {
+    if (S.ma[20]) lg.append(h("span", {}, h("i", { style: "background:var(--ma1)" }), "MA20"));
+    if (S.ma[60]) lg.append(h("span", {}, h("i", { style: "background:var(--ma2)" }), "MA60"));
+  }
+}
+function setIv(k) { if (!IV[k]) return; S.iv = k; save(); renderIvTabs(); if (S.sel.type === "crypto") loadCandles(); }
+
+function renderAlt() {
+  const alt = $("#alt"); alt.textContent = "";
+  const s = S.sel;
+  if (s.type === "crypto" || (s.type === "us" && KEY)) { alt.hidden = true; return; }
+  alt.hidden = false;
+  if (s.type === "us") {
+    alt.append(h("div", { class: "empty" }, h("b", { text: s.code + " 시세를 받으려면 Finnhub API 키가 필요해요." }), h("br"),
+      "finnhub.io에서 무료로 가입해 키를 받은 뒤 설정에 넣으세요. 무료 등급은 현재가, 실시간 체결, 뉴스를 지원하고 과거 봉 차트는 지원하지 않아요.", h("br"), h("br"),
+      h("button", { class: "btn primary", type: "button", text: "설정 열기", onclick: openSettings })));
+    return;
+  }
+  const k = S.kr.find(x => x.code === s.code);
+  if (!k) return;
+  const upd = (f, v) => { k[f] = v; save(); renderQuote(); queue.wl = true; renderKrCalc(); };
+  const inp = (f, label) => h("label", {}, label, h("input", { class: "field", id: "kr-" + f, inputmode: f === "name" ? "text" : "decimal", value: k[f] || "", oninput: e => upd(f, e.target.value) }));
+  alt.append(
+    h("div", { class: "form2", style: "max-width:520px" }, inp("name", "종목명"), inp("price", "현재가"), inp("avg", "평균 매수가"), inp("qty", "보유 수량")),
+    h("div", { class: "result", id: "krCalc", style: "max-width:520px;margin-top:10px" }),
+    h("p", { class: "hint", style: "margin-top:12px" }, "실시간 시세는 ",
+      h("a", { href: "https://finance.naver.com/item/main.naver?code=" + encodeURIComponent(s.code), target: "_blank", rel: "noopener", text: "네이버 금융 " + s.code }),
+      "에서 확인하세요. 국내 주식 실시간 연결은 증권사 Open API와 별도 서버가 필요해 이 버전에는 없어요."));
+  renderKrCalc();
+}
+function renderKrCalc() {
+  const box = $("#krCalc"); if (!box) return;
+  const k = S.kr.find(x => x.code === S.sel.code) || {};
+  const p = num(k.price), a = num(k.avg), q = num(k.qty);
+  box.textContent = "";
+  if (!(isFinite(p) && isFinite(a) && isFinite(q))) { box.append(h("span", { class: "muted", text: "현재가, 평균 매수가, 보유 수량을 넣으면 평가 손익이 나와요." })); return; }
+  const pl = (p - a) * q;
+  box.append(h("table", { class: "kv" },
+    h("tr", {}, h("th", { text: "매수 금액" }), h("td", { text: fmtKRW(a * q) + "원" })),
+    h("tr", {}, h("th", { text: "평가 금액" }), h("td", { text: fmtKRW(p * q) + "원" })),
+    h("tr", {}, h("th", { text: "평가 손익" }), h("td", { class: dir(pl), text: sgn(pl) + fmtKRW(pl) + "원 (" + fmtPct(p / a - 1) + ")" }))));
+}
+
+function renderBook() {
+  const body = $("#bookBody"); body.textContent = "";
+  for (const b of $("#bookTabs").children) b.setAttribute("aria-pressed", String(b.dataset.b === S.book));
+  $("#bookSym").textContent = S.sel.type === "crypto" ? displayName(S.sel) : "";
+  if (S.sel.type !== "crypto") { body.append(h("div", { class: "empty", text: "호가와 체결은 코인(업비트)에서만 볼 수 있어요." })); return; }
+  if (S.book === "tape") {
+    if (!tape.length) { body.append(h("div", { class: "empty", text: "체결을 기다리는 중이에요." })); return; }
+    const wrap = h("div", { class: "tape" });
+    wrap.append(h("div", { class: "trow muted", style: "font-family:var(--font-ui);font-size:11.5px" }, h("span", { text: "시각" }), h("span", { text: "가격" }), h("span", { text: "수량" })));
+    for (const t of tape) {
+      const d = t.side === "BID" ? "up" : "down";
+      const tm = new Date(t.t).toLocaleTimeString("ko-KR", { hour12: false });
+      wrap.append(h("div", { class: "trow" }, h("span", { class: "muted", text: tm }), h("span", { class: d, text: fmtKRW(t.p) }), h("span", { class: d, text: t.v < 1 ? t.v.toFixed(4) : t.v.toLocaleString("ko-KR", { maximumFractionDigits: 3 }) })));
+    }
+    body.append(wrap); return;
+  }
+  if (!book) { body.append(h("div", { class: "empty", text: "호가를 기다리는 중이에요." })); return; }
+  const units = book.orderbook_units.slice(0, 15);
+  const max = Math.max(...units.map(u => Math.max(u.ask_size, u.bid_size))) || 1;
+  const prev = tick[S.sel.code]?.prev;
+  const pc = p => (prev ? dir(p - prev) : "");
+  const qty = v => (v < 1 ? v.toFixed(4) : v.toLocaleString("ko-KR", { maximumFractionDigits: 3 }));
+  const wrap = h("div", { class: "book" });
+  wrap.append(h("div", { class: "brow muted", style: "font-family:var(--font-ui);font-size:11.5px" }, h("span", { class: "l", text: "매도 잔량" }), h("span", { class: "c", text: "가격" }), h("span", { class: "r", text: "매수 잔량" })));
+  for (const u of [...units].reverse()) {
+    wrap.append(h("div", { class: "brow ask" }, h("i", { class: "bar", style: `width:${(u.ask_size / max) * 50}%` }),
+      h("span", { class: "l", text: qty(u.ask_size) }), h("span", { class: "c " + pc(u.ask_price), text: fmtKRW(u.ask_price) }), h("span", { class: "r" })));
+  }
+  const a0 = units[0]?.ask_price, b0 = units[0]?.bid_price;
+  wrap.append(h("div", { class: "spread" }, h("span", { text: "스프레드 " + fmtKRW(a0 - b0) }), h("span", { text: a0 ? ((a0 - b0) / a0 * 100).toFixed(3) + "%" : "" })));
+  for (const u of units) {
+    wrap.append(h("div", { class: "brow bid" }, h("i", { class: "bar", style: `width:${(u.bid_size / max) * 50}%` }),
+      h("span", { class: "l" }), h("span", { class: "c " + pc(u.bid_price), text: fmtKRW(u.bid_price) }), h("span", { class: "r", text: qty(u.bid_size) })));
+  }
+  const ta = book.total_ask_size, tb = book.total_bid_size, tot = ta + tb || 1;
+  body.append(wrap,
+    h("div", { class: "ratio", role: "img", "aria-label": `매수 잔량 ${(tb / tot * 100).toFixed(0)}%, 매도 잔량 ${(ta / tot * 100).toFixed(0)}%` },
+      h("i", { style: `width:${tb / tot * 100}%;background:var(--up)` }), h("i", { style: `width:${ta / tot * 100}%;background:var(--down)` })),
+    h("div", { class: "spread", style: "border:0" }, h("span", { text: `매수 잔량 ${(tb / tot * 100).toFixed(1)}%` }), h("span", { text: `매도 잔량 ${(ta / tot * 100).toFixed(1)}%` })));
+}
+
+function renderKP() {
+  const tbl = $("#kpTable"); tbl.textContent = "";
+  const usdt = tick["KRW-USDT"]?.price;
+  tbl.append(h("tr", {}, h("th", { text: "코인" }), h("td", { class: "muted", style: "font-family:var(--font-ui)", text: "업비트" }), h("td", { class: "muted", style: "font-family:var(--font-ui)", text: "해외 환산" }), h("td", { class: "muted", style: "font-family:var(--font-ui)", text: "프리미엄" })));
+  $("#kpNote").textContent = binanceErr || "바이낸스 USDT 가격을 업비트 테더(KRW-USDT) 가격으로 원화 환산해 비교해요. 실제 달러 환율 기준과는 차이가 있어요.";
+  for (const code of S.coins) {
+    const sym = code.replace("KRW-", "");
+    const kr = tick[code]?.price, bn = binance?.[sym + "USDT"];
+    const ext = bn && usdt ? bn * usdt : null;
+    const prem = kr && ext ? kr / ext - 1 : null;
+    tbl.append(h("tr", {}, h("th", { text: sym }), h("td", { text: fmtKRW(kr) }), h("td", { text: ext ? fmtKRW(ext) : "–" }), h("td", { class: dir(prem), text: prem == null ? "–" : fmtPct(prem) })));
+  }
+  tbl.append(h("tr", {}, h("th", { text: "테더 환율" }), h("td", { colspan: "3", text: usdt ? fmtKRW(usdt) + "원" : "–" })));
+}
+
+/* ================= 알림 ================= */
+function checkAlerts(code, price) {
+  let hit = false;
+  for (const a of S.alerts) {
+    if (!a.on || a.code !== code) continue;
+    if ((a.op === ">=" && price >= a.price) || (a.op === "<=" && price <= a.price)) {
+      a.on = false; a.firedAt = Date.now(); hit = true;
+      const name = a.type === "crypto" ? (markets[code]?.ko || code) : code;
+      const p = a.type === "us" ? "$" + fmtUSD(price) : fmtKRW(price) + "원";
+      const msg = `${name} ${p} — 설정한 ${a.op === ">=" ? "이상" : "이하"} 조건(${a.type === "us" ? "$" + fmtUSD(a.price) : fmtKRW(a.price)})에 닿았어요.`;
+      toast(msg, "alert"); beep();
+      try { if ("Notification" in window && Notification.permission === "granted") new Notification("한눈 가격 알림", { body: msg }); } catch {}
+    }
+  }
+  if (hit) { save(); renderAlerts(); }
+}
+let actx;
+function beep() {
+  try {
+    actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.frequency.value = 880; g.gain.setValueAtTime(0.0001, actx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.2, actx.currentTime + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, actx.currentTime + 0.5);
+    o.connect(g).connect(actx.destination); o.start(); o.stop(actx.currentTime + 0.55);
+  } catch {}
+}
+function addAlert(q, op, price) {
+  const r = resolve(q);
+  if (!r || r.type === "kr") { toast("알림은 코인과 미국 주식만 걸 수 있어요. 종목을 확인하세요."); return false; }
+  if (!isFinite(price) || price <= 0) { toast("알림 가격을 숫자로 넣으세요."); return false; }
+  S.alerts.push({ id: Date.now() + Math.random(), type: r.type, code: r.code, op, price, on: true });
+  save(); renderAlerts(); wsConnect(); if (r.type === "us") pollUS();
+  const label = r.type === "crypto" ? markets[r.code]?.ko || r.code : r.code;
+  toast(`${label} ${r.type === "us" ? "$" + fmtUSD(price) : fmtKRW(price) + "원"} ${op === ">=" ? "이상" : "이하"} 알림을 추가했어요.`);
+  try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); actx.resume(); } catch {}
+  return true;
+}
+function renderAlerts() {
+  const box = $("#alertList"); box.textContent = "";
+  if (!S.alerts.length) { box.append(h("p", { class: "hint", text: "걸어 둔 알림이 없어요. 위에서 종목, 조건, 가격을 넣고 추가하세요." })); return; }
+  for (const a of S.alerts) {
+    const name = a.type === "crypto" ? (markets[a.code]?.ko || a.code) : a.code;
+    box.append(h("div", { class: "alert-item" },
+      h("span", { class: "grow" }, name + " ", h("span", { class: "num", text: (a.type === "us" ? "$" + fmtUSD(a.price) : fmtKRW(a.price)) }), a.op === ">=" ? " 이상" : " 이하"),
+      h("button", { class: "chip" + (a.on ? " on" : ""), type: "button", text: a.on ? "대기 중" : (a.firedAt ? "울림" : "꺼짐"), "aria-label": "알림 켜고 끄기",
+        onclick: () => { a.on = !a.on; save(); renderAlerts(); wsConnect(); } }),
+      h("button", { class: "chip", type: "button", text: "삭제", onclick: () => { S.alerts = S.alerts.filter(x => x !== a); save(); renderAlerts(); } })));
+  }
+}
+function renderNoti() {
+  const s = "Notification" in window ? Notification.permission : "unsupported";
+  $("#notiState").textContent = s === "granted" ? "켜짐" : s === "denied" ? "브라우저에서 차단됨" : s === "unsupported" ? "이 브라우저는 기기 알림을 지원하지 않아요" : "";
+  $("#notiBtn").hidden = s !== "default";
+}
+
+/* ================= 계산기 ================= */
+function renderCalc() {
+  const c = S.calc, out = $("#cOut"); out.textContent = "";
+  const acct = num(c.acct), risk = num(c.risk), e = num(c.entry), st = num(c.stop), tg = num(c.target);
+  if (!(acct > 0 && risk > 0 && e > 0 && st > 0) || e === st) { out.append(h("span", { class: "muted", text: "계좌 금액, 손실 한도, 진입가, 손절가를 넣으면 수량이 나와요." })); return; }
+  const riskAmt = acct * risk / 100, per = Math.abs(e - st), qty = riskAmt / per, val = qty * e;
+  const side = st < e ? "매수(롱)" : "매도(숏)";
+  const rows = [
+    ["방향", side], ["허용 손실", fmtKRW(riskAmt)], ["1단위당 손실", fmtKRW(per)],
+    ["수량", qty < 1 ? qty.toFixed(6) : qty.toLocaleString("ko-KR", { maximumFractionDigits: 4 })],
+    ["포지션 규모", fmtKRW(val) + " (계좌의 " + (val / acct * 100).toFixed(1) + "%)"],
+  ];
+  if (tg > 0) {
+    const good = (st < e && tg > e) || (st > e && tg < e);
+    rows.push(["손익비", good ? (Math.abs(tg - e) / per).toFixed(2) + " : 1" : "목표가 방향이 맞지 않아요"]);
+    if (good) rows.push(["목표 도달 시 수익", fmtKRW(qty * Math.abs(tg - e))]);
+  }
+  const tbl = h("table", { class: "kv" });
+  for (const [k, v] of rows) tbl.append(h("tr", {}, h("th", { text: k }), h("td", { text: v })));
+  out.append(tbl);
+  if (val > acct) out.append(h("p", { class: "hint", style: "margin-top:6px;color:var(--warn)", text: "포지션 규모가 계좌 금액보다 커요. 레버리지 없이는 이 수량을 살 수 없어요." }));
+}
+function bindCalc() {
+  const map = { cAcct: "acct", cRisk: "risk", cEntry: "entry", cStop: "stop", cTarget: "target" };
+  for (const [id, f] of Object.entries(map)) {
+    const el = $("#" + id); el.value = S.calc[f] || "";
+    el.addEventListener("input", () => { S.calc[f] = el.value; save(); renderCalc(); });
+  }
+  $("#cFill").onclick = () => {
+    const s = S.sel;
+    const p = s.type === "crypto" ? tick[s.code]?.price : s.type === "us" ? usq[s.code]?.c : num(S.kr.find(k => k.code === s.code)?.price);
+    if (!p || !isFinite(p)) { toast("선택한 종목의 현재가가 아직 없어요."); return; }
+    S.calc.entry = String(p); $("#cEntry").value = p; save(); renderCalc();
+  };
+  renderCalc();
+}
+
+/* ================= 메모 ================= */
+const memoKey = () => S.sel.type + ":" + S.sel.code;
+function loadMemo() {
+  $("#memo").value = S.notes[memoKey()] || "";
+  $("#memoState").textContent = displayName(S.sel) + " 메모";
+}
+let memoT;
+$("#memo").addEventListener("input", e => {
+  S.notes[memoKey()] = e.target.value; clearTimeout(memoT);
+  memoT = setTimeout(() => { save(); $("#memoState").textContent = displayName(S.sel) + " 메모 · 저장됨"; }, 400);
+});
+
+/* ================= 뉴스 ================= */
+let newsSeq = 0;
+async function loadNews() {
+  const box = $("#newsList");
+  for (const b of $("#newsTabs").children) b.setAttribute("aria-pressed", String(b.dataset.n === S.news));
+  box.textContent = "";
+  if (!KEY) { box.append(h("div", { class: "empty" }, h("b", { text: "뉴스는 Finnhub API 키가 있어야 보여요." }), h("br"), "설정에 키를 넣으면 시장, 코인, 선택 종목 뉴스를 영어 원문으로 보여 줘요.")); return; }
+  const seq = ++newsSeq;
+  box.append(h("div", { class: "empty", text: "뉴스를 불러오는 중이에요." }));
+  try {
+    let items;
+    if (S.news === "company") {
+      if (S.sel.type !== "us") { box.textContent = ""; box.append(h("div", { class: "empty", text: "선택 종목 뉴스는 미국 주식을 골랐을 때 보여요." })); return; }
+      const to = new Date(), from = new Date(Date.now() - 7 * 864e5), f = d => d.toISOString().slice(0, 10);
+      items = await fh(`/company-news?symbol=${encodeURIComponent(S.sel.code)}&from=${f(from)}&to=${f(to)}`);
+    } else items = await fh("/news?category=" + S.news);
+    if (seq !== newsSeq) return;
+    box.textContent = "";
+    if (!Array.isArray(items) || !items.length) { box.append(h("div", { class: "empty", text: "최근 뉴스가 없어요." })); return; }
+    for (const n of items.slice(0, 40)) {
+      const safe = typeof n.url === "string" && n.url.startsWith("https://");
+      const when = n.datetime ? new Date(n.datetime * 1000).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }) : "";
+      const inner = [h("div", { class: "t", text: n.headline || "" }), h("div", { class: "m", text: [n.source, when].filter(Boolean).join("  ") })];
+      box.append(safe ? h("a", { class: "news-item", href: n.url, target: "_blank", rel: "noopener noreferrer" }, inner) : h("div", { class: "news-item" }, inner));
+    }
+  } catch (e) {
+    if (seq !== newsSeq) return;
+    box.textContent = "";
+    box.append(h("div", { class: "empty", text: e.status === 429 ? "Finnhub 무료 호출 한도에 걸렸어요. 1분 뒤 다시 열어 보세요." : e.status === 401 || e.status === 403 ? "Finnhub 키가 맞지 않아요. 설정에서 키를 확인하세요." : "뉴스를 받지 못했어요. 인터넷 연결을 확인하세요." }));
+  }
+}
+
+/* ================= 관심종목 편집 ================= */
+function resolve(q) {
+  q = (q || "").trim(); if (!q) return null;
+  const U = q.toUpperCase();
+  if (U.startsWith("US:")) return { type: "us", code: U.slice(3) };
+  if (U.startsWith("KR:")) return { type: "kr", code: U.slice(3) };
+  if (/^\d{6}$/.test(q)) return { type: "kr", code: q };
+  if (markets[U]) return { type: "crypto", code: U };
+  if (markets["KRW-" + U]) return { type: "crypto", code: "KRW-" + U };
+  const codes = Object.keys(markets);
+  const exact = codes.find(c => markets[c].ko === q || markets[c].en.toUpperCase() === U);
+  if (exact) return { type: "crypto", code: exact };
+  const kr = S.kr.find(k => k.name === q); if (kr) return { type: "kr", code: kr.code };
+  if (q.length >= 2) { const part = codes.find(c => markets[c].ko.includes(q)); if (part) return { type: "crypto", code: part }; }
+  if (/^[A-Z][A-Z0-9.\-]{0,9}$/.test(U)) return { type: "us", code: U };
+  return null;
+}
+function addItem(r, name) {
+  if (r.type === "crypto") { if (!markets[r.code]) { toast("업비트 원화 마켓에 없는 코인이에요."); return; } if (!S.coins.includes(r.code)) S.coins.push(r.code); }
+  else if (r.type === "us") { if (!S.us.includes(r.code)) { S.us.push(r.code); if (fhWs && fhWs.readyState === 1) fhWs.send(JSON.stringify({ type: "subscribe", symbol: r.code })); } }
+  else { if (!/^\d{6}$/.test(r.code)) { toast("국내 종목코드는 숫자 6자리예요."); return; } if (!S.kr.find(k => k.code === r.code)) S.kr.push({ code: r.code, name: name || r.code, price: "", avg: "", qty: "" }); }
+  S.tab = r.type; save(); queue.wl = true; wsConnect(); if (r.type === "us") pollUS();
+  toast(`${displayName(r)}을(를) 관심종목에 추가했어요.`);
+}
+function removeItem(r) {
+  if (r.type === "crypto") S.coins = S.coins.filter(c => c !== r.code);
+  else if (r.type === "us") S.us = S.us.filter(c => c !== r.code);
+  else S.kr = S.kr.filter(k => k.code !== r.code);
+  save(); queue.wl = true; queue.kp = true; wsConnect();
+}
+
+/* ================= 명령줄 ================= */
+const VIEWS = { KP: ["tools", "t-kp"], CALC: ["tools", "t-calc"], MEMO: ["tools", "t-memo"], ALERT: ["tools", "t-alert"], NEWS: ["news"], BOOK: ["book"], WATCH: ["watch"], CHART: ["chart"] };
+function runCmd(raw) {
+  const q = raw.trim(); if (!q) return;
+  const U = q.toUpperCase(), parts = q.split(/\s+/), head = parts[0].toUpperCase();
+  if (q === "?" || head === "HELP") { $("#helpDlg").showModal(); return; }
+  if (IV[q.toLowerCase()]) { if (S.sel.type !== "crypto") toast("봉 간격은 코인 차트에만 적용돼요."); setIv(q.toLowerCase()); setView("chart"); return; }
+  if (head === "ALERT" && parts.length >= 3) {
+    const m = q.match(/^alert\s+(\S+)\s*(>=|<=|>|<)\s*([\d.,]+)/i);
+    if (!m) { toast("형식: ALERT BTC >= 150000000"); return; }
+    const op = m[2].startsWith(">") ? ">=" : "<=";
+    if (addAlert(m[1], op, num(m[3]))) setView("tools", "t-alert");
+    return;
+  }
+  if (head === "ADD" && parts[1]) { const r = resolve(parts[1]); if (!r) { toast("종목을 찾지 못했어요: " + parts[1]); return; } addItem(r, parts.slice(2).join(" ")); return; }
+  if (head === "DEL" && parts[1]) { const r = resolve(parts[1]); if (r) { removeItem(r); toast(displayName(r) + "을(를) 관심종목에서 뺐어요."); } return; }
+  if (VIEWS[U]) { setView(...VIEWS[U]); if (U === "NEWS") loadNews(); return; }
+  const r = resolve(q);
+  if (!r) { toast("알아듣지 못한 명령이에요. ?를 입력하면 명령어 목록이 나와요."); return; }
+  if (r.type === "kr" && !S.kr.find(k => k.code === r.code)) addItem(r);
+  S.tab = r.type; select(r);
+}
+function suggestions(q) {
+  q = q.trim(); if (!q) return [];
+  const U = q.toUpperCase(), out = [];
+  for (const c of Object.keys(markets)) {
+    const m = markets[c];
+    if (c.slice(4).startsWith(U) || m.ko.includes(q) || m.en.toUpperCase().startsWith(U)) out.push({ label: m.ko, sub: c, cmd: c });
+    if (out.length >= 7) break;
+  }
+  for (const k of S.kr) if (k.name.includes(q) || k.code.startsWith(q)) out.push({ label: k.name, sub: k.code + " 국내", cmd: k.code });
+  for (const s of S.us) if (s.startsWith(U)) out.push({ label: s, sub: "미국", cmd: "US:" + s });
+  return out.slice(0, 8);
+}
+let sugIdx = -1, sugItems = [];
+function renderSuggest() {
+  const box = $("#suggest"); box.textContent = "";
+  sugItems = suggestions($("#cmd").value);
+  box.hidden = !sugItems.length;
+  sugItems.forEach((s, i) => box.append(h("button", { type: "button", role: "option", "aria-selected": String(i === sugIdx),
+    onmousedown: e => { e.preventDefault(); $("#cmd").value = ""; box.hidden = true; runCmd(s.cmd); $("#cmd").blur(); } },
+    h("span", { text: s.label }), h("span", { class: "muted num", text: s.sub }))));
+}
+$("#cmd").addEventListener("input", () => { sugIdx = -1; renderSuggest(); });
+$("#cmd").addEventListener("keydown", e => {
+  if (e.key === "ArrowDown" && sugItems.length) { e.preventDefault(); sugIdx = (sugIdx + 1) % sugItems.length; renderSuggest(); }
+  else if (e.key === "ArrowUp" && sugItems.length) { e.preventDefault(); sugIdx = (sugIdx - 1 + sugItems.length) % sugItems.length; renderSuggest(); }
+  else if (e.key === "Escape") { $("#suggest").hidden = true; e.target.blur(); }
+});
+$("#cmd").addEventListener("blur", () => setTimeout(() => ($("#suggest").hidden = true), 120));
+$("#cmdForm").addEventListener("submit", e => {
+  e.preventDefault();
+  const v = sugIdx >= 0 && sugItems[sugIdx] ? sugItems[sugIdx].cmd : $("#cmd").value;
+  $("#cmd").value = ""; sugIdx = -1; $("#suggest").hidden = true; runCmd(v); $("#cmd").blur();
+});
+document.addEventListener("keydown", e => {
+  if (e.key === "/" && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { e.preventDefault(); $("#cmd").focus(); }
+});
+
+/* ================= 화면 전환 ================= */
+function setView(v, toolId) {
+  $("#grid").dataset.view = v;
+  for (const b of $("#mnav").children) b.setAttribute("aria-current", String(b.dataset.v === v));
+  if (toolId) { const d = document.getElementById(toolId); if (d) { d.open = true; d.scrollIntoView({ block: "nearest" }); } }
+}
+$("#mnav").addEventListener("click", e => { const b = e.target.closest("button"); if (b) { setView(b.dataset.v); if (b.dataset.v === "news") loadNews(); } });
+$("#wlTabs").addEventListener("click", e => { const b = e.target.closest("button"); if (b) { S.tab = b.dataset.t; save(); renderWatch(); } });
+$("#bookTabs").addEventListener("click", e => { const b = e.target.closest("button"); if (b) { S.book = b.dataset.b; save(); renderBook(); } });
+$("#newsTabs").addEventListener("click", e => { const b = e.target.closest("button"); if (b) { S.news = b.dataset.n; save(); loadNews(); } });
+$("#maTabs").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; S.ma[b.dataset.ma] = !S.ma[b.dataset.ma]; save(); renderIvTabs(); paintCandles(false); });
+$("#addForm").addEventListener("submit", e => {
+  e.preventDefault(); const v = $("#addInput").value.trim(); if (!v) return;
+  const parts = v.split(/\s+/); const r = resolve(parts[0]);
+  if (!r) { toast("종목을 찾지 못했어요: " + v); return; }
+  addItem(r, parts.slice(1).join(" ")); $("#addInput").value = "";
+});
+$("#alertForm").addEventListener("submit", e => {
+  e.preventDefault();
+  if (addAlert($("#alSym").value, $("#alOp").value, num($("#alPrice").value))) $("#alPrice").value = "";
+});
+$("#notiBtn").onclick = async () => { try { await Notification.requestPermission(); } catch {} renderNoti(); };
+
+/* ================= 설정 ================= */
+function openSettings() { $("#setKey").value = KEY; $("#setConv").value = S.conv; $("#setDlg").showModal(); }
+$("#setBtn").onclick = openSettings;
+$("#helpBtn").onclick = () => $("#helpDlg").showModal();
+for (const d of document.querySelectorAll("dialog")) d.addEventListener("click", e => { if (e.target.closest("[data-close]") || e.target === d) d.close(); });
+$("#setSave").onclick = () => {
+  const newKey = $("#setKey").value.trim(), keyChanged = newKey !== KEY;
+  KEY = newKey; try { KEY ? localStorage.setItem(LS_KEY, KEY) : localStorage.removeItem(LS_KEY); } catch {}
+  S.conv = $("#setConv").value; save(); applyConv();
+  $("#setDlg").close();
+  if (keyChanged) { fhAuthWarned = false; fhConnect(); pollUS(); loadNews(); renderAlt(); if (S.sel.type === "us") showLine(); }
+  queue.wl = true; toast("설정을 저장했어요.");
+};
+function applyConv() { document.documentElement.dataset.conv = S.conv; recolor(); queue.wl = true; queue.quote = true; queue.book = true; queue.kp = true; }
+$("#exportBtn").onclick = () => {
+  const blob = new Blob([JSON.stringify(S, null, 2)], { type: "application/json" });
+  const a = h("a", { href: URL.createObjectURL(blob), download: "hannun-backup-" + new Date().toISOString().slice(0, 10) + ".json" });
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+};
+$("#importFile").onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  try {
+    const d = JSON.parse(await f.text());
+    if (!d || !Array.isArray(d.coins) || !Array.isArray(d.us) || !Array.isArray(d.kr)) throw 0;
+    S = Object.assign(structuredClone(DEFAULTS), d); save();
+    toast("데이터를 가져왔어요. 화면을 새로 그려요.");
+    setTimeout(() => location.reload(), 600);
+  } catch { toast("가져올 수 없는 파일이에요. 한눈에서 내보낸 JSON 파일인지 확인하세요."); }
+  e.target.value = "";
+};
+
+/* ================= 시계 ================= */
+function clock() {
+  const now = new Date();
+  const f = tz => now.toLocaleTimeString("ko-KR", { timeZone: tz, hour: "2-digit", minute: "2-digit", hour12: false });
+  $("#clkKr").textContent = f("Asia/Seoul"); $("#clkNy").textContent = f("America/New_York");
+  const ny = new Date(now.toLocaleString("en-US", { timeZone: "America/New_York" }));
+  const m = ny.getHours() * 60 + ny.getMinutes(), wd = ny.getDay();
+  const open = wd >= 1 && wd <= 5 && m >= 570 && m < 960;
+  const pre = wd >= 1 && wd <= 5 && m >= 240 && m < 570;
+  $("#usMkt").textContent = open ? "미국 정규장" : pre ? "미국 프리마켓" : "미국 장 마감";
+  $("#usMkt").title = "공휴일은 반영하지 않아요";
+}
+
+/* ================= 시작 ================= */
+function measure() {
+  document.documentElement.style.setProperty("--top-h", $("#top").offsetHeight + "px");
+  document.documentElement.style.setProperty("--nav-h", ($("#mnav").offsetHeight || 0) + "px");
+}
+async function init() {
+  applyConv(); measure(); addEventListener("resize", measure);
+  makeChart(); bindCalc(); renderAlerts(); renderNoti(); renderKP(); clock(); setInterval(clock, 1000);
+  requestAnimationFrame(frame);
+  setConn("", "연결 중");
+  try {
+    const all = await upbit("/market/all?isDetails=false");
+    for (const m of all) if (m.market.startsWith("KRW-")) markets[m.market] = { ko: m.korean_name, en: m.english_name };
+  } catch { toast("업비트에 연결하지 못했어요. 인터넷 연결을 확인하고 새로고침하세요."); setConn("retry", "오프라인"); }
+  S.coins = S.coins.filter(c => !Object.keys(markets).length || markets[c]);
+  try {
+    const codes = [...new Set([...S.coins, "KRW-USDT", S.sel.type === "crypto" ? S.sel.code : null].filter(c => c && markets[c]))];
+    if (codes.length) for (const d of await upbit("/ticker?markets=" + codes.join(","))) applyTicker(d);
+  } catch {}
+  if (S.sel.type === "crypto" && !markets[S.sel.code] && Object.keys(markets).length) S.sel = { type: "crypto", code: "KRW-BTC" };
+  select(S.sel, { view: false });
+  loadBinance(); setInterval(loadBinance, 15000);
+  if (KEY) { pollUS(); fhConnect(); }
+  setInterval(pollUS, 30000);
+  loadNews(); setInterval(() => { if (KEY) loadNews(); }, 5 * 60000);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") { if (!ws || ws.readyState > 1) wsConnect(true); if (KEY && (!fhWs || fhWs.readyState > 1)) fhConnect(); }
+  });
+}
+init();
+</script>
+</body>
+</html>
