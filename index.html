@@ -22,6 +22,7 @@
   --ink: #dde4f2;
   --muted: #8c98b3;
   --accent: #b4a7ff;    /* 명령줄 커서와 선택 상태에만 쓰는 라일락 */
+  --on-accent: #1b1838;
   --ma1: #b4a7ff;
   --ma2: #e0bf7a;
   --up: #f2545b;        /* 한국식: 상승 빨강 */
@@ -33,6 +34,39 @@
   color-scheme: dark;
 }
 :root[data-conv="global"] { --up: #2ebd85; --down: #f2545b; }
+
+/* 단말기 스킨: 검정 바탕, 호박색 글자, 각진 모서리, 촘촘한 간격. 설정에서 '남색'으로 되돌릴 수 있어요. */
+:root[data-skin="amber"] {
+  --bg: #000000; --panel: #0c0a05; --raise: #17130a; --line: #2e2612;
+  --ink: #ffb02e; --muted: #a98a45; --accent: #ffcf5c; --on-accent: #000000;
+  --ma1: #ffffff; --ma2: #38c6ff; --warn: #ffcf5c;
+  --font-ui: "IBM Plex Mono", "IBM Plex Sans KR", "Malgun Gothic", "Apple SD Gothic Neo", monospace;
+  --r: 0px;
+}
+:root[data-skin="amber"] body { font-size: 13px; line-height: 1.4; }
+:root[data-skin="amber"] .top { border-bottom-color: var(--accent); gap: 12px; }
+:root[data-skin="amber"] .brand b { color: var(--accent); letter-spacing: .08em; }
+:root[data-skin="amber"] .cmd { border-color: var(--accent); background: #000; }
+:root[data-skin="amber"] .cmd input { color: var(--accent); caret-color: var(--accent); }
+:root[data-skin="amber"] .grid { gap: 2px; }
+:root[data-skin="amber"] .panel { background: var(--bg); }
+:root[data-skin="amber"] .ph { background: var(--panel); border-bottom: 1px solid var(--accent); min-height: 32px; padding: 4px 8px; }
+:root[data-skin="amber"] .ph h2 { color: var(--accent); }
+:root[data-skin="amber"] .tabs button { border-radius: 0; padding: 3px 8px; }
+:root[data-skin="amber"] .tabs button[aria-pressed="true"] { background: var(--accent); color: #000; }
+:root[data-skin="amber"] .wl-row { padding: 5px 10px; }
+:root[data-skin="amber"] .wl-row[aria-current="true"] { background: var(--raise); box-shadow: inset 3px 0 0 var(--accent); }
+:root[data-skin="amber"] .quote { padding: 8px 10px 4px; }
+:root[data-skin="amber"] .quote .qname { color: var(--accent); }
+:root[data-skin="amber"] .stats { padding: 0 10px 6px; }
+:root[data-skin="amber"] .tool > summary { color: var(--accent); padding: 8px 10px; border-bottom: 1px solid var(--line); }
+:root[data-skin="amber"] .tool .body { padding: 8px 10px 10px; }
+:root[data-skin="amber"] .field { background: #000; border-color: var(--line); }
+:root[data-skin="amber"] .btn { background: #000; }
+:root[data-skin="amber"] .mnav { background: #000; border-top: 1px solid var(--accent); }
+:root[data-skin="amber"] .mnav button[aria-current="true"] { color: var(--accent); }
+:root[data-skin="amber"] dialog { border-radius: 0; }
+:root[data-skin="amber"] .toast { border-radius: 0; box-shadow: none; }
 
 * { box-sizing: border-box; }
 html, body { height: 100%; }
@@ -114,7 +148,7 @@ a { color: var(--ink); }
 .field:focus { border-color: var(--accent); }
 .btn { background: var(--raise); border: 1px solid var(--line); border-radius: var(--r); padding: 7px 12px; white-space: nowrap; }
 .btn:hover { border-color: var(--muted); }
-.btn.primary { background: var(--accent); color: #1b1838; border-color: var(--accent); font-weight: 600; }
+.btn.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 600; }
 
 /* 차트 */
 .quote { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; padding: 10px 14px 6px; }
@@ -408,6 +442,9 @@ dialog label { display: grid; gap: 5px; font-size: 13px; }
       <input class="field" id="setKey" type="password" autocomplete="off" placeholder="finnhub.io에서 무료로 발급">
     </label>
     <p class="hint">키는 이 기기의 브라우저에만 저장돼요. 다른 사람에게 이 파일을 넘길 때도 키는 함께 가지 않아요.</p>
+    <label>화면 스타일
+      <select class="field" id="setSkin"><option value="amber">단말기 (검정 바탕, 호박색 글자)</option><option value="navy">남색 (처음 화면)</option></select>
+    </label>
     <label>상승·하락 색
       <select class="field" id="setConv"><option value="kr">한국식 (상승 빨강, 하락 파랑)</option><option value="global">해외식 (상승 초록, 하락 빨강)</option></select>
     </label>
@@ -501,6 +538,7 @@ const DEFAULTS = {
   book: "book",
   events: [],
   ecoCountries: ["US", "KR"],
+  skin: "amber",
 };
 let S;
 try { S = Object.assign(structuredClone(DEFAULTS), JSON.parse(localStorage.getItem(LS) || "{}")); }
@@ -1457,8 +1495,9 @@ $("#alertForm").addEventListener("submit", e => {
 $("#notiBtn").onclick = async () => { try { await Notification.requestPermission(); } catch {} renderNoti(); };
 
 /* ================= 설정 ================= */
-function openSettings() { $("#setKey").value = KEY; $("#setConv").value = S.conv; $("#setDlg").showModal(); }
+function openSettings() { $("#setKey").value = KEY; $("#setConv").value = S.conv; $("#setSkin").value = S.skin === "navy" ? "navy" : "amber"; $("#setDlg").showModal(); }
 $("#setBtn").onclick = openSettings;
+$("#setSkin").addEventListener("change", e => { S.skin = e.target.value; save(); applySkin(); });
 $("#helpBtn").onclick = () => $("#helpDlg").showModal();
 for (const d of document.querySelectorAll("dialog")) d.addEventListener("click", e => { if (e.target.closest("[data-close]") || e.target === d) d.close(); });
 $("#setSave").onclick = () => {
@@ -1469,6 +1508,22 @@ $("#setSave").onclick = () => {
   if (keyChanged) { fhAuthWarned = false; fhConnect(); pollUS(); loadNews(); syncFinnhubEco(); renderAlt(); if (S.sel.type === "us") showLine(); }
   queue.wl = true; toast("설정을 저장했어요.");
 };
+function applySkin() {
+  const root = document.documentElement;
+  if (S.skin === "navy") root.removeAttribute("data-skin"); else root.dataset.skin = "amber";
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.content = css("--bg");
+  if (!chart) return;
+  chart.applyOptions({
+    layout: { background: { type: "solid", color: css("--bg") }, textColor: css("--muted") },
+    grid: { vertLines: { color: css("--line") + "99" }, horzLines: { color: css("--line") + "99" } },
+    rightPriceScale: { borderColor: css("--line") }, timeScale: { borderColor: css("--line") },
+  });
+  if (ma20) ma20.applyOptions({ color: css("--ma1") });
+  if (ma60) ma60.applyOptions({ color: css("--ma2") });
+  if (lSeries) lSeries.applyOptions({ color: css("--accent") });
+  recolor();
+}
 function applyConv() { document.documentElement.dataset.conv = S.conv; recolor(); queue.wl = true; queue.quote = true; queue.book = true; queue.kp = true; }
 $("#exportBtn").onclick = () => {
   const blob = new Blob([JSON.stringify(S, null, 2)], { type: "application/json" });
@@ -1506,7 +1561,7 @@ function measure() {
   document.documentElement.style.setProperty("--nav-h", ($("#mnav").offsetHeight || 0) + "px");
 }
 async function init() {
-  applyConv(); measure(); addEventListener("resize", measure);
+  applySkin(); applyConv(); measure(); addEventListener("resize", measure);
   makeChart(); bindCalc(); bindEco(); renderAlerts(); renderNoti(); renderKP(); clock();
   setInterval(() => { clock(); ecoTick(); }, 1000);
   requestAnimationFrame(frame);
