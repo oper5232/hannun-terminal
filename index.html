@@ -269,6 +269,17 @@ dialog label { display: grid; gap: 5px; font-size: 13px; }
 .toast { background: var(--raise); border: 1px solid var(--line); border-radius: var(--r); padding: 10px 12px; font-size: 13px; box-shadow: 0 6px 24px rgba(0,0,0,.35); }
 .toast.alert { border-color: var(--warn); }
 @media (prefers-reduced-motion: reduce) { .flash-up, .flash-down { animation: none; } }
+.page-tabs { display:flex; gap:6px; padding:4px 10px; background:var(--panel); border-bottom:1px solid var(--line); }
+.page-tabs button[aria-current="page"] { background:var(--accent); color:var(--on-accent); }
+.wide-page { height:calc(100% - var(--top-h)); overflow:auto; padding:14px; }
+.wide-page h2 { font-size:1.1rem; }
+.wide-page table { width:100%; border-collapse:collapse; }
+.wide-page td,.wide-page th { padding:8px 4px; border-bottom:1px solid var(--line); text-align:right; }
+.wide-page td:first-child,.wide-page th:first-child { text-align:left; }
+.macro-cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr)); gap:12px; }
+.macro-cards article { border:1px solid var(--line); padding:10px; }
+.macro-cards img { display:block; width:100%; margin-top:8px; }
+body[data-wide] #grid,body[data-wide] #mnav,.wide-page[hidden] { display:none; }
 </style>
 </head>
 <body>
@@ -290,6 +301,21 @@ dialog label { display: grid; gap: 5px; font-size: 13px; }
     <button class="iconbtn" id="setBtn" type="button">설정</button>
   </div>
 </header>
+<nav id="pageTabs" class="page-tabs" aria-label="주요 화면">
+  <button class="btn" data-page="terminal" aria-current="page">터미널</button>
+  <button class="btn" data-page="watchPage">관심종목</button>
+  <button class="btn" data-page="macroPage">지수 · 환율</button>
+</nav>
+<section class="wide-page" id="watchPage" hidden aria-label="관심종목">
+  <h2>내 관심종목</h2>
+  <form id="wideAdd" class="addbar"><input class="field" aria-label="추가할 종목" placeholder="예: AAPL, 005930 삼성전자"><button class="btn">추가</button></form>
+  <div id="watchGroups"></div>
+</section>
+<section class="wide-page" id="macroPage" hidden aria-label="지수와 환율">
+  <h2>지수 · 환율</h2>
+  <p>미국 세인트루이스 연방준비은행 FRED 일별 관측값 · 날짜 축은 관측일 기준이에요. 제목을 누르면 최근 값과 기준일을 확인할 수 있어요.</p>
+  <div class="macro-cards" id="macroCards"></div>
+</section>
 
 <main class="grid" id="grid" data-view="chart">
   <section class="panel" id="p-watch" aria-label="관심종목">
@@ -1473,6 +1499,7 @@ document.addEventListener("keydown", e => {
 
 /* ================= 화면 전환 ================= */
 function setView(v, toolId) {
+  if (document.body.dataset.wide) openPage("terminal");
   $("#grid").dataset.view = v;
   for (const b of $("#mnav").children) b.setAttribute("aria-current", String(b.dataset.v === v));
   if (toolId) { const d = document.getElementById(toolId); if (d) { d.open = true; d.scrollIntoView({ block: "nearest" }); } }
@@ -1556,8 +1583,65 @@ function clock() {
 }
 
 /* ================= 시작 ================= */
+function openPage(id) {
+  if (id === "terminal") delete document.body.dataset.wide;
+  else document.body.dataset.wide = id;
+  for (const page of document.querySelectorAll(".wide-page")) page.hidden = page.id !== id;
+  for (const btn of $("#pageTabs").children) btn.setAttribute("aria-current", btn.dataset.page === id ? "page" : "false");
+  measure();
+  if (id === "watchPage") refreshWatchPage();
+  if (id === "macroPage" && !$("#macroCards").childElementCount) buildMacroCards();
+}
+$("#pageTabs").onclick = event => { const id = event.target.closest("button")?.dataset.page; if (id) openPage(id); };
+$("#wideAdd").onsubmit = event => {
+  event.preventDefault();
+  const input = event.currentTarget.querySelector("input");
+  if (!input.value.trim()) return;
+  $("#addInput").value = input.value.trim();
+  $("#addForm").requestSubmit();
+  input.value = ""; refreshWatchPage();
+};
+const wideRows = new Map();
+function refreshWatchPage() {
+  const groups = [
+    ["코인 · 원화", S.coins.map(code => ["crypto", code, markets[code]?.ko || code, fmtKRW(tick[code]?.price), fmtPct(tick[code]?.rate)])],
+    ["미국 주식 · 달러", S.us.map(code => ["us", code, code, fmtUSD(usq[code]?.c), usq[code]?.dp == null ? "–" : usq[code].dp.toFixed(2) + "%"])],
+    ["국내 주식 · 원화 (직접 입력)", S.kr.map(k => ["kr", k.code, k.name, k.price ? fmtKRW(num(k.price)) : "–", "–"])]
+  ];
+  for (const [title, rows] of groups) {
+    let group = wideRows.get(title);
+    if (!group) {
+      const table = h("table", {}, h("thead", {}, h("tr", {}, ...["종목", "현재가", "등락률"].map(text => h("th", {text})))));
+      group = {body: h("tbody"), signature:null}; table.append(group.body);
+      $("#watchGroups").append(h("h3",{text:title}), table); wideRows.set(title,group);
+    }
+    const signature = JSON.stringify(rows.map(r => r.slice(0,3)));
+    if (group.signature !== signature) {
+      group.signature = signature;
+      group.body.replaceChildren(...rows.map(([type,code,name]) => h("tr",{},h("td",{},h("button",{class:"btn",text:name,onclick:()=>select({type,code})})),h("td"),h("td"))));
+      if (!rows.length) group.body.append(h("tr",{},h("td",{text:"등록된 종목 없음"})));
+    }
+    rows.forEach((r,i) => { const cells=group.body.rows[i].cells; cells[1].textContent=r[3]; cells[2].textContent=r[4]; });
+  }
+}
+setInterval(() => { if (!$("#watchPage").hidden) refreshWatchPage(); },1000);
+function buildMacroCards() {
+  const series = [["SP500","S&P 500"],["NASDAQCOM","나스닥 종합"],["DJIA","다우 산업평균"],["DEXKOUS","미국 달러당 원화 (KRW)"],["DEXJPUS","미국 달러당 엔화 (JPY)"],["DEXUSEU","유로당 미국 달러 (USD)"]];
+  const start = new Date(); start.setUTCMonth(start.getUTCMonth()-3);
+  for (const [id,name] of series) {
+    const link=h("a",{href:"https://fred.stlouisfed.org/series/"+id,target:"_blank",rel:"noopener noreferrer",text:name+" ↗"});
+    if (!id.startsWith("DEX")) {
+      $("#macroCards").append(h("article",{},link,h("p",{text:"종가 · FRED에서 최신 관측일과 차트 보기"})));
+      continue;
+    }
+    const img=h("img",{alt:name+" 최근 3개월 일별 차트"});
+    img.onerror=()=>img.replaceWith(h("p",{text:"차트를 불러오지 못했어요. 제목을 눌러 원자료를 확인하세요."}));
+    img.src="https://fred.stlouisfed.org/graph/fredgraph.png?id="+id+"&cosd="+start.toISOString().slice(0,10);
+    $("#macroCards").append(h("article",{},link,img));
+  }
+}
 function measure() {
-  document.documentElement.style.setProperty("--top-h", $("#top").offsetHeight + "px");
+  document.documentElement.style.setProperty("--top-h", ($("#top").offsetHeight + $("#pageTabs").offsetHeight) + "px");
   document.documentElement.style.setProperty("--nav-h", ($("#mnav").offsetHeight || 0) + "px");
 }
 async function init() {
