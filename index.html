@@ -562,6 +562,10 @@ function wsSync() {
 }
 function wsOpen() {
   clearTimeout(wsTimer); wsTimer = null; clearInterval(wsCountdown);
+  // 접속도 REST와 같은 한도를 쓰므로 같은 줄에 서서 10.5초 간격을 지켜요.
+  const wait = gateNext - Date.now();
+  if (wait > 0) { setConn("", "연결 대기"); wsTimer = setTimeout(wsOpen, wait); return; }
+  gateNext = Date.now() + GAP;
   setConn("", "연결 중");
   const sock = new WebSocket("wss://api.upbit.com/websocket/v1");
   sock.binaryType = "arraybuffer"; ws = sock;
